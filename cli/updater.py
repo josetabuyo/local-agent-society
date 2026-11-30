@@ -288,16 +288,27 @@ def phase_pull(log_path: Path, log) -> int:
     # Hand over to the copy of this file that was just pulled.
     new_self = REPO / "cli" / "updater.py"
     sys.stdout.flush()  # exec drops anything still buffered (stdout is a pipe under `las update`)
-    os.execv(sys.executable, [sys.executable, str(new_self), "--after-pull", old, "--log", str(log_path)])
+    argv = [sys.executable, str(new_self), "--after-pull", old, "--log", str(log_path)]
+    if sys.platform == "win32":  # no exec there: run the new copy and pass its result on
+        return subprocess.call(argv)
+    os.execv(sys.executable, argv)
     return 0  # not reached
+
+
+# Windows has no stop.sh/start.sh: the logon supervisor (cli/winservice.py) does both.
+WIN_STOP = "from cli import winservice as w; w.stop_widget(); w.stop()"
+WIN_START = "from cli import winservice as w; w.start(); w.start_widget()"
 
 
 def phase_install(old: str, log_path: Path) -> int:
     log = log_path.open("a")
+    windows = sys.platform == "win32"
     steps = [
-        ("Stopping the society", ["bash", "stop.sh"]),
+        ("Stopping the society", [sys.executable, "-c", WIN_STOP] if windows else ["bash", "stop.sh"]),
         # install.sh also pulls the vortexia sibling repo (a dependency).
-        ("Installing dependencies (backend, bridge, vortexia)", ["bash", "install.sh"]),
+        ("Installing dependencies (backend, bridge, vortexia)",
+         ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "install.ps1", "-Update"] if windows
+         else ["bash", "install.sh"]),
     ]
     for title, cmd in steps:
         if not Step(title, log).run(cmd):
@@ -307,13 +318,14 @@ def phase_install(old: str, log_path: Path) -> int:
     # Agent configs: .las-agent.json is the only name read (docs/adr/0001
     # addendum) — migrate any pre-rename .agent.json left on this machine.
     dev_root = REPO.parent
-    legacy = subprocess.run(["find", str(dev_root), "-maxdepth", "5", "-name", ".agent.json", "-not", "-path", "*/node_modules/*", "-print", "-quit"],
+    legacy = "" if windows else subprocess.run(["find", str(dev_root), "-maxdepth", "5", "-name", ".agent.json", "-not", "-path", "*/node_modules/*", "-print", "-quit"],
                             capture_output=True, text=True).stdout.strip()
     if legacy:
         if not Step("Migrating legacy .agent.json files", log).run([sys.executable, "scripts/migrate-agent-json.py", str(dev_root)]):
             print(f"      {yellow('⚠️  migration failed — run scripts/migrate-agent-json.py by hand')}")
 
-    if not Step("Starting backend and widget", log).run(["bash", "start.sh"]):
+    start = [sys.executable, "-c", WIN_START] if windows else ["bash", "start.sh"]
+    if not Step("Starting backend and widget", log).run(start):
         log.close()
         return _fail(log_path)
 

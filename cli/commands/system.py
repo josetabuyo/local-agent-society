@@ -104,6 +104,8 @@ def uninstall():
 @click.command()
 def update():
     """Pull latest, reinstall, and show what's new."""
+    if sys.platform == "win32":
+        sys.exit(subprocess.call([sys.executable, str(REPO / "cli" / "updater.py")], cwd=REPO))
     _run_script("update.sh")
 
 
