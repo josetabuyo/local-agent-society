@@ -846,7 +846,11 @@ const popupClosedAt = new Map();
 function closePopup(name) {
   const p = popups.get(name);
   popups.delete(name);
-  if (p && !p.isDestroyed()) p.destroy();
+  if (!p || p.isDestroyed()) return;
+  // Hide now, free later: see retire() in bubbles.js (an AX client querying a
+  // just-freed window crashed the app on uy-mac).
+  p.hide();
+  setTimeout(() => { if (!p.isDestroyed()) p.destroy(); }, 2000);
 }
 
 // Golden rule: a button the user is looking at never moves. Where a popup

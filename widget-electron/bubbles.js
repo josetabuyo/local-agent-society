@@ -35,6 +35,7 @@ const BUBBLE_MAX_HEIGHT = 320;
 const BUBBLE_MARGIN = 10;     // from the screen edge, and between stacked bubbles
 const BUBBLE_BOTTOM = 12;     // above the Dock / bottom of the work area
 const BUBBLE_TTL_MS = 20000;
+const RETIRE_GRACE_MS = 2000; // see retire()
 const BUBBLE_MAX_PER_STACK = 5;
 
 /**
@@ -91,8 +92,21 @@ function createBubbles({ sources, log, onAction }) {
 
   function close(b) {
     forget(b);
-    if (!b.win.isDestroyed()) b.win.close();
+    retire(b.win);
     relayout(b.side, b.displayId);
+  }
+
+  /**
+   * Hide now, free later. macOS accessibility clients (UniversalControl, the
+   * Dock, another Electron app) keep querying a window for a moment after it
+   * goes away; freeing it at once — while a click on the bubble switches Space
+   * — crashed the whole app in AppKit (EXC_BAD_ACCESS in
+   * NSAccessibilityAttributeAccessorInfo, 10 times on uy-mac, 2026-11-27..30).
+   */
+  function retire(win) {
+    if (win.isDestroyed()) return;
+    win.hide();
+    setTimeout(() => { if (!win.isDestroyed()) win.destroy(); }, RETIRE_GRACE_MS);
   }
 
   function armTimer(b) {
