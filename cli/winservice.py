@@ -163,9 +163,10 @@ def task_xml(command, arguments: str) -> str:
 
 
 def _current_user() -> str:
-    domain = os.environ.get("USERDOMAIN")
-    user = os.environ.get("USERNAME", "")
-    return f"{domain}\\{user}" if domain else user
+    """DOMAIN\\user as Windows resolves it — not %USERDOMAIN%, which an SSH
+    session sets to the workgroup name, an account Task Scheduler can't map."""
+    out = subprocess.run(["whoami"], capture_output=True, text=True).stdout.strip()
+    return out or os.environ.get("USERNAME", "")
 
 
 def _create_logon_task(name: str, command, arguments: str) -> subprocess.CompletedProcess:
