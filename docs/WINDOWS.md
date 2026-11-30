@@ -53,8 +53,9 @@ Known Windows specifics: Windows PowerShell 5.1 treats a native program's stderr
 as an error (install.ps1 checks exit codes instead); a process started from an
 SSH session dies with it (that is why everything runs from logon tasks); Node's
 `localhost` may resolve to ::1 (children get `LAS_REGISTRY_URL=http://127.0.0.1:8700`);
-one unreachable Nostr relay crashes vortexia (reported to Vortexia; install.ps1 pins
-three relays that answer).
+an unreachable Nostr relay used to crash vortexia (fixed in vortexia c773afe).
+An antivirus (AVG on ba-win) rescans `las.exe` on each run; an exclusion for
+`%USERPROFILE%\.las\bin` and the repo's `backend\.venv` removes that delay.
 
 ## Where things stood before the port
 

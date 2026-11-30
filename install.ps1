@@ -177,8 +177,7 @@ if (-not (Test-Path $envFile)) {
         @("# Local secrets - gitignored, never commit. See vortexia.env.example.",
           "VORTEXIA_ENV_NAME=$EnvName",
           "VORTEXIA_NOSTR_SECRET_KEY=$sk",
-          "VORTEXIA_RELAY_ENV_NAMES=$EnvName",
-          "VORTEXIA_NOSTR_RELAYS=wss://nos.lol,wss://relay.primal.net,wss://relay.snort.social") |
+          "VORTEXIA_RELAY_ENV_NAMES=$EnvName") |
             Set-Content -Encoding ascii $envFile
         Write-Host "         this machine is '$EnvName' - public key (give it to whoever pairs with you):"
         Write-Host "         $pk"
