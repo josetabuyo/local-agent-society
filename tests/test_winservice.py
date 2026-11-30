@@ -1,5 +1,6 @@
 """Windows port (docs/WINDOWS.md): the logon supervisor and the OS shims, testable on any OS."""
 import sys
+from pathlib import Path
 import threading
 
 import cli.oscompat as o
@@ -77,3 +78,15 @@ def test_pid_alive_probes_without_signalling():
     gone = sp.Popen([sys.executable, "-c", "pass"]); gone.wait()
     assert not o.pid_alive(gone.pid)
     assert not o.pid_alive(None) and not o.pid_alive("x") and not o.pid_alive(0)
+
+
+def test_the_logon_tasks_survive_battery_and_run_without_a_time_limit():
+    import xml.etree.ElementTree as ET
+    xml = w.task_xml(Path("C:/x/Local Agent Society.exe"), "-m a & b")
+    ns = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
+    root = ET.fromstring(xml.split("?>", 1)[1])
+    s = root.find("t:Settings", ns)
+    assert s.find("t:DisallowStartIfOnBatteries", ns).text == "false"
+    assert s.find("t:StopIfGoingOnBatteries", ns).text == "false"
+    assert s.find("t:ExecutionTimeLimit", ns).text == "PT0S"
+    assert root.find("t:Actions/t:Exec/t:Arguments", ns).text == "-m a & b"

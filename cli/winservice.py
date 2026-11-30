@@ -139,14 +139,53 @@ def task_command() -> str:
     return f'"{venv_python(windowless=True)}" -m cli.winservice supervise'
 
 
+def task_xml(command, arguments: str) -> str:
+    """A logon task in the user's own desktop session, built to run for as long as
+    the session lasts. schtasks' /Create defaults would not start it on battery,
+    would kill it when the laptop is unplugged, and would end it after 72 hours."""
+    from xml.sax.saxutils import escape
+    return f"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{escape(_current_user())}</UserId></LogonTrigger></Triggers>
+  <Principals><Principal id="Author"><UserId>{escape(_current_user())}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>{escape(str(command))}</Command><Arguments>{escape(arguments)}</Arguments></Exec></Actions>
+</Task>
+"""
+
+
+def _current_user() -> str:
+    domain = os.environ.get("USERDOMAIN")
+    user = os.environ.get("USERNAME", "")
+    return f"{domain}\\{user}" if domain else user
+
+
+def _create_logon_task(name: str, command, arguments: str) -> subprocess.CompletedProcess:
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", suffix=".xml", delete=False, encoding="utf-16") as f:
+        f.write(task_xml(command, arguments))
+    try:
+        return subprocess.run(["schtasks", "/Create", "/F", "/TN", name, "/XML", f.name],
+                              capture_output=True, text=True)
+    finally:
+        os.unlink(f.name)
+
+
 def install_task() -> subprocess.CompletedProcess:
     """Register the logon task, running in the user's session, no elevation.
 
     pythonw.exe straight, no `cmd /c` wrapper: a wrapper is a console window the
     user sees at every logon. The venv has LAS installed editable, so
     `-m cli.winservice` resolves from any working directory (schtasks' is System32)."""
-    return subprocess.run(["schtasks", "/Create", "/F", "/TN", TASK, "/SC", "ONLOGON", "/RL", "LIMITED",
-                           "/IT", "/TR", task_command()], capture_output=True, text=True)
+    return _create_logon_task(TASK, venv_python(windowless=True), "-m cli.winservice supervise")
 
 
 def remove_task() -> None:
@@ -198,8 +237,7 @@ def widget_running() -> bool:
 
 def install_widget_task() -> subprocess.CompletedProcess:
     """The widget at logon, in the user's desktop: an SSH or service session has no screen."""
-    return subprocess.run(["schtasks", "/Create", "/F", "/TN", WIDGET_TASK, "/SC", "ONLOGON", "/RL", "LIMITED",
-                           "/IT", "/TR", f'"{widget_exe()}"'], capture_output=True, text=True)
+    return _create_logon_task(WIDGET_TASK, widget_exe(), "")
 
 
 def start_widget() -> str:
