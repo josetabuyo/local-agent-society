@@ -5,9 +5,10 @@
 
 A code is `vxfriend:<envName>:<pubkeyHex>`: the machine's name in the society
 and its Nostr public key. Only public data, so it can travel by WhatsApp.
-Each side pastes the other's code once. Trust, transport and the friends store
-are vortexia's (docs/adr/0001-device-pairing.md); this command only reads the
-machine's identity from vortexia.env and calls `vortexia friends add`.
+Each side pastes the other's code once, and the friend is relayed at once (no
+restart). Trust, transport, the code format and the friends store are vortexia's
+(`vortexia friends code|add`, docs/adr/0001-device-pairing.md); this command
+only fronts them with the clipboard and plain-language messages.
 """
 from __future__ import annotations
 
@@ -54,41 +55,6 @@ def my_code() -> str | None:
         return None
     pk = public_key(secret)
     return f"vxfriend:{name}:{pk}" if pk else None
-
-
-def include_in_relay(name: str) -> bool:
-    """Add `name` to VORTEXIA_RELAY_ENV_NAMES; True if vortexia.env changed.
-
-    Until vortexia derives the relayed environments from its friends store,
-    a friend missing from that list is paired but never relayed (bridge.js)."""
-    path = vortexia_dir() / "vortexia.env"
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
-        return False
-    for i, line in enumerate(lines):
-        key, sep, value = line.partition("=")
-        if key.strip() == "VORTEXIA_RELAY_ENV_NAMES" and sep:
-            names = [n.strip() for n in value.split(",") if n.strip()]
-            if name in names:
-                return False
-            lines[i] = "VORTEXIA_RELAY_ENV_NAMES=" + ",".join([*names, name])
-            break
-    else:
-        lines.append(f"VORTEXIA_RELAY_ENV_NAMES={_env_file().get('VORTEXIA_ENV_NAME', '')},{name}".replace("=,", "="))
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return True
-
-
-def restart_vortexia() -> None:
-    """vortexia reads vortexia.env at start only."""
-    if sys.platform == "win32":
-        from cli import winservice
-        winservice.stop()
-        winservice.start()
-    elif sys.platform == "darwin":
-        subprocess.run(["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/com.localagentsociety.vortexia"],
-                       capture_output=True)
 
 
 def parse_code(text: str) -> tuple[str, str] | None:
@@ -145,9 +111,6 @@ def pair(code):
     if out.returncode != 0:
         click.echo((out.stderr or out.stdout).strip() or "vortexia friends add failed", err=True)
         raise SystemExit(1)
-    if include_in_relay(name):
-        click.echo("Restarting vortexia so it relays to them...")
-        restart_vortexia()
     click.echo(f"Paired with {name}. Their agents answer as Name@{name}.")
     click.echo("If they don't have your code yet:")
     _show_mine(mine)
