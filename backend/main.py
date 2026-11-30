@@ -749,11 +749,8 @@ def unregister_agent(name: str):
 # pruned on every read — a crashed bridge can't hold the default forever.
 
 def _pid_alive(pid) -> bool:
-    try:
-        os.kill(int(pid), 0)
-        return True
-    except (OSError, TypeError, ValueError):
-        return False
+    from cli.oscompat import pid_alive
+    return pid_alive(pid)
 
 
 MAILBOX_DROP_TOPIC = "vortexia/control/mailbox/drop"
@@ -1643,7 +1640,8 @@ def close_session(name: str, sid: str):
         session = _load_sessions(name).get(sid)
     if session and session.get("detached"):
         try:
-            os.kill(int(session["pid"]), signal.SIGTERM)
+            from cli.oscompat import terminate
+            terminate(session["pid"])
         except (OSError, TypeError, ValueError):
             pass   # already gone — dropping the record is all that is left
         return {**unregister_session(name, sid), "detached": True}

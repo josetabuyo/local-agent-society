@@ -58,11 +58,8 @@ MAILBOX_CLIENT_ID_PREFIX = "las-agent-"
 
 
 def _pid_alive(pid) -> bool:
-    try:
-        os.kill(int(pid), 0)
-        return True
-    except (OSError, TypeError, ValueError):
-        return False
+    from cli.oscompat import pid_alive
+    return pid_alive(pid)
 
 
 def resolve_mqtt_port(ports: Optional[dict] = None,

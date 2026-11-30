@@ -68,3 +68,12 @@ def test_the_backend_gets_this_machines_federation_name_from_vortexia_env(tmp_pa
     assert "VORTEXIA_ENV_NAME" not in w.children()["backend"]["env"]
     (tmp_path / "vortexia.env").write_text("# x\nVORTEXIA_ENV_NAME=ba-win\nVORTEXIA_NOSTR_SECRET_KEY=s\n")
     assert w.children()["backend"]["env"]["VORTEXIA_ENV_NAME"] == "ba-win"
+
+
+def test_pid_alive_probes_without_signalling():
+    import os
+    import subprocess as sp
+    assert o.pid_alive(os.getpid())
+    gone = sp.Popen([sys.executable, "-c", "pass"]); gone.wait()
+    assert not o.pid_alive(gone.pid)
+    assert not o.pid_alive(None) and not o.pid_alive("x") and not o.pid_alive(0)

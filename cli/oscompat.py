@@ -77,3 +77,43 @@ def las_executable() -> str | None:
         return str(me.absolute())
     found = shutil.which("las")
     return found if found and Path(found).name == "las" else None
+
+
+def pid_alive(pid) -> bool:
+    """Is process `pid` running? Never signals it.
+
+    POSIX: kill(pid, 0). On Windows os.kill(pid, 0) is not a probe: 0 is
+    CTRL_C_EVENT, and any other value terminates the process. Ask the kernel."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    if WINDOWS:
+        import ctypes
+        from ctypes import wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ctypes.get_last_error() == 5  # access denied: it exists
+        try:
+            code = wintypes.DWORD()
+            ok = kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+            return bool(ok) and code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def terminate(pid) -> None:
+    """Ask process `pid` to end (SIGTERM; on Windows, end it and its children)."""
+    if WINDOWS:
+        subprocess.run(["taskkill", "/PID", str(int(pid)), "/T", "/F"], capture_output=True)
+    else:
+        os.kill(int(pid), signal.SIGTERM)
