@@ -324,6 +324,17 @@ def claude_settings_path() -> Path:
     return (Path(base) if base else Path.home() / ".claude") / "settings.json"
 
 
+def _repin_bare_las(groups: list, las_q: str) -> bool:
+    changed = False
+    for group in groups:
+        for hook in (group.get("hooks") or []) if isinstance(group, dict) else []:
+            cmd = hook.get("command") if isinstance(hook, dict) else None
+            if isinstance(cmd, str) and cmd.startswith("las hook "):
+                hook["command"] = las_q + cmd[3:]
+                changed = True
+    return changed
+
+
 def ensure_claude_hook(path: Path | None = None, las: str | None = None) -> bool:
     """Add the Stop hook to Claude Code's settings.json (once; keeps everything else)."""
     path = path or claude_settings_path()
@@ -334,11 +345,14 @@ def ensure_claude_hook(path: Path | None = None, las: str | None = None) -> bool
     hooks = settings.get("hooks") if isinstance(settings.get("hooks"), dict) else {}
     stop = hooks.get("Stop") if isinstance(hooks.get("Stop"), list) else []
     prompt = hooks.get("UserPromptSubmit") if isinstance(hooks.get("UserPromptSubmit"), list) else []
+    las_q = shlex.quote(las or _las_bin())
+    # Windows: Claude Code runs hooks through Git Bash with the PATH it was started
+    # with, so a bare `las` fails in any session older than the install. Pin ours.
+    repinned = sys.platform == "win32" and las_q != "las" and _repin_bare_las(stop + prompt, las_q)
     has_stop = any("hook claude-stop" in json.dumps(g) for g in stop)
     has_prompt = any("hook claude-prompt" in json.dumps(g) for g in prompt)
-    if has_stop and has_prompt:
+    if has_stop and has_prompt and not repinned:
         return True
-    las_q = shlex.quote(las or _las_bin())
     if not has_stop:
         stop.append({"hooks": [{"type": "command", "command": f"{las_q} hook claude-stop", "timeout": 10}]})
     if not has_prompt:

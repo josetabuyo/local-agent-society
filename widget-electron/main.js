@@ -484,6 +484,7 @@ function createWidgetWindow(name, { forgetPosition = false } = {}) {
   if (process.platform === 'darwin') {
     win.setVisibleOnAllWorkspaces(false, { visibleOnFullScreen: false });
   }
+  if (process.platform === 'win32') lockSizeWhileDragged(win);
 
   // color/opacity ride along in the query string so widget.js can paint
   // the real widget color on its very first frame instead of a flash of
@@ -788,6 +789,24 @@ function setIconMode(name, on) {
   win.setBounds({ x: b.x, y: b.y, ...size });
   win.webContents.send('window:icon-mode', !!on);
   log.info('icon', `${name}: ${on ? 'icon size' : 'sticky size'}`);
+}
+
+/**
+ * Windows: a transparent frameless window dragged by its app-region grows a few
+ * pixels on every move event when the display is scaled (125 %, 150 %…) —
+ * Chromium rounds the DIP size each time. A user drag starts with 'will-move'
+ * and ends with 'moved' (both Windows-only for user moves; our own setBounds
+ * never fires 'will-move'), so the size is pinned for exactly that span.
+ */
+function lockSizeWhileDragged(win) {
+  let pinned = null;
+  win.on('will-move', () => { if (!pinned) pinned = win.getSize(); });
+  win.on('move', () => {
+    if (!pinned || win.isDestroyed()) return;
+    const [w, h] = win.getSize();
+    if (w !== pinned[0] || h !== pinned[1]) win.setSize(pinned[0], pinned[1]);
+  });
+  win.on('moved', () => { pinned = null; });
 }
 
 /** Move this window by (dx, dy) — the icon face drags itself (it can't be a drag region: it needs its clicks). */

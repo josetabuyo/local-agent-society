@@ -124,3 +124,18 @@ def test_a_typed_prompt_brings_the_voice_back_to_the_mac(tmp_path):
         assert not th.claude_prompt({"cwd": str(d), "prompt": p}, post=posted.append)
     assert not th.claude_prompt({"cwd": str(tmp_path / "nowhere"), "prompt": "hola"}, post=posted.append)
     assert len(posted) == 1
+
+
+def test_windows_repins_a_bare_las_hook_to_the_absolute_las_exe(tmp_path, monkeypatch):
+    import json as _json
+    import cli.turn_hook as h
+    path = tmp_path / "settings.json"
+    path.write_text(_json.dumps({"hooks": {
+        "Stop": [{"hooks": [{"type": "command", "command": "las hook claude-stop", "timeout": 10}]}],
+        "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "las hook claude-prompt", "timeout": 5}]}]}}))
+    monkeypatch.setattr(h.sys, "platform", "win32")
+    assert h.ensure_claude_hook(path, las="C:/Users/u/.las/bin/las.exe")
+    hooks = _json.loads(path.read_text())["hooks"]
+    assert hooks["Stop"][0]["hooks"][0]["command"] == "C:/Users/u/.las/bin/las.exe hook claude-stop"
+    assert hooks["UserPromptSubmit"][0]["hooks"][0]["command"] == "C:/Users/u/.las/bin/las.exe hook claude-prompt"
+    assert len(hooks["Stop"]) == 1, "repinned, not duplicated"
