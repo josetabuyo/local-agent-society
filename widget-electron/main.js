@@ -816,8 +816,13 @@ function lockSizeWhileDragged(win) {
 ipcMain.on('window:move-by', (event, dx, dy) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || win.isDestroyed()) return;
+  // The size is read once per drag and reused: re-reading it on every step lets
+  // the DIP rounding on a scaled Windows display grow the window a pixel a step.
   const b = win.getBounds();
-  win.setBounds({ ...b, x: Math.round(b.x + dx), y: Math.round(b.y + dy) });
+  if (!win._dragSize) win._dragSize = { width: b.width, height: b.height };
+  clearTimeout(win._dragSizeTimer);
+  win._dragSizeTimer = setTimeout(() => { win._dragSize = null; }, 400);
+  win.setBounds({ x: Math.round(b.x + dx), y: Math.round(b.y + dy), ...win._dragSize });
 });
 
 // ── the icon's popup: its button bar and drawers, in a window of its own ──
