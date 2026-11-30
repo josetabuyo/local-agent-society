@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-test('detached ExecSink: one run per message, its output spoken for the mic, sent to another agent, never echoed into itself; housekeeping kinds skipped', async () => {
+// These run real POSIX shell lines (printf, cat, sh -lc); Windows has its own path (shellArgv, cmd /c).
+const POSIX_SHELL = { skip: process.platform === 'win32' && 'POSIX shell commands' };
+
+test('detached ExecSink: one run per message, its output spoken for the mic, sent to another agent, never echoed into itself; housekeeping kinds skipped', POSIX_SHELL, async () => {
   const { ExecSink } = await import('../src/sinks/exec.js');
   const { makeAnswer } = await import('../src/answer.js');
   const sent = [], spoken = [];
@@ -18,7 +21,7 @@ test('detached ExecSink: one run per message, its output spoken for the mic, sen
   assert.match(out.text, /reply to self, not sent/);
 });
 
-test('ExecSink textAs=arg: the text is ONE more argument, quoted whatever it holds; stdin is empty', async () => {
+test('ExecSink textAs=arg: the text is ONE more argument, quoted whatever it holds; stdin is empty', POSIX_SHELL, async () => {
   const { ExecSink, quoteArg } = await import('../src/sinks/exec.js');
   const out = { text: '', write(s) { this.text += s; } };
   const got = [];

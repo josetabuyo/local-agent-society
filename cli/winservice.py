@@ -1,0 +1,218 @@
+"""Windows services: the backend and vortexia at logon, kept alive (docs/WINDOWS.md step 4).
+
+The macOS equivalent is two launchd LaunchAgents (docs/adr/0002). Windows has
+no per-user launchd, so one supervisor does that job:
+
+- A Task Scheduler task, `LocalAgentSociety`, runs `pythonw -m cli.winservice
+  supervise` at logon, in the user's own desktop session. That session is the
+  one the widget's windows, audio and mic will need.
+- The supervisor starts the backend (uvicorn on 127.0.0.1:8700) and the
+  vortexia broker with no console window. It restarts either one if it dies,
+  as launchd's KeepAlive would.
+- `las stop` drops a stop file. The supervisor then ends both children and
+  exits. `las start` runs the task again.
+
+It is stdlib only and cross-checked by tests/test_winservice.py on any OS.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+TASK = "LocalAgentSociety"
+STATE = Path(os.environ.get("LAS_HOME") or Path.home() / ".las")
+STOP_FILE = STATE / "winservice.stop"
+PID_FILE = STATE / "winservice.pid"
+LOG_DIR = REPO / "backend" / "logs"
+CHECK_S = 2
+BACKOFF_S = (1, 2, 5, 10, 30)
+
+CREATE_NO_WINDOW = 0x08000000
+DETACHED = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+
+
+def venv_python(windowless: bool = False) -> Path:
+    scripts = REPO / "backend" / ".venv" / "Scripts"
+    exe = scripts / ("pythonw.exe" if windowless else "python.exe")
+    return exe if exe.exists() else Path(sys.executable)
+
+
+def vortexia_dir() -> Path:
+    return Path(os.environ.get("VORTEXIA_ROOT") or REPO.parent / "vortexia")
+
+
+def node_exe() -> str:
+    import shutil
+    return shutil.which("node") or r"C:\Program Files\nodejs\node.exe"
+
+
+def children() -> dict[str, dict]:
+    """What the supervisor keeps alive: name → argv, cwd, env."""
+    env = dict(os.environ, PYTHONUTF8="1", PYTHONPATH=str(REPO),
+               LAS_REGISTRY_URL=os.environ.get("LAS_REGISTRY_URL", "http://127.0.0.1:8700"))
+    host = os.environ.get("LAS_BACKEND_HOST", "127.0.0.1")
+    return {
+        "backend": {"argv": [str(venv_python()), "-m", "uvicorn", "main:app", "--host", host, "--port", "8700"],
+                    "cwd": REPO / "backend", "env": env},
+        "vortexia": {"argv": [node_exe(), "src/index.js", "start"], "cwd": vortexia_dir(), "env": env},
+    }
+
+
+def _spawn(name: str, spec: dict) -> subprocess.Popen:
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    log = open(LOG_DIR / f"{name}.win.log", "ab")
+    return subprocess.Popen(spec["argv"], cwd=spec["cwd"], env=spec["env"], stdin=subprocess.DEVNULL,
+                            stdout=log, stderr=subprocess.STDOUT,
+                            creationflags=CREATE_NO_WINDOW if sys.platform == "win32" else 0)
+
+
+def _end(proc: subprocess.Popen) -> None:
+    if proc.poll() is not None:
+        return
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+    else:
+        proc.terminate()
+    try:
+        proc.wait(10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
+def supervise(specs: dict | None = None, *, max_loops: int | None = None, sleep=time.sleep) -> None:
+    """Keep every child alive until the stop file appears. `max_loops` is for tests."""
+    specs = specs or children()
+    STATE.mkdir(parents=True, exist_ok=True)
+    STOP_FILE.unlink(missing_ok=True)
+    PID_FILE.write_text(str(os.getpid()))
+    procs = {n: _spawn(n, s) for n, s in specs.items()}
+    fails = dict.fromkeys(specs, 0)
+    loops = 0
+    try:
+        while not STOP_FILE.exists() and (max_loops is None or loops < max_loops):
+            loops += 1
+            for n, p in procs.items():
+                if p.poll() is not None:
+                    sleep(BACKOFF_S[min(fails[n], len(BACKOFF_S) - 1)])
+                    fails[n] += 1
+                    procs[n] = _spawn(n, specs[n])
+                    continue
+                fails[n] = 0
+            sleep(CHECK_S)
+    finally:
+        for p in procs.values():
+            _end(p)
+        PID_FILE.unlink(missing_ok=True)
+
+
+def supervisor_pid() -> int | None:
+    try:
+        pid = int(PID_FILE.read_text().strip())
+    except (OSError, ValueError):
+        return None
+    out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
+    return pid if str(pid) in out else None
+
+
+def task_command() -> str:
+    return f'"{venv_python(windowless=True)}" -m cli.winservice supervise'
+
+
+def install_task() -> subprocess.CompletedProcess:
+    """Register the logon task, running in the user's session, no elevation."""
+    # schtasks' /TR runs from System32; the module must be found from the repo.
+    tr = f'cmd /c cd /d "{REPO}" && {task_command()}'
+    return subprocess.run(["schtasks", "/Create", "/F", "/TN", TASK, "/SC", "ONLOGON", "/RL", "LIMITED",
+                           "/IT", "/TR", tr], capture_output=True, text=True)
+
+
+def remove_task() -> None:
+    subprocess.run(["schtasks", "/Delete", "/F", "/TN", TASK], capture_output=True)
+
+
+def start() -> str:
+    if supervisor_pid():
+        return "running"
+    STOP_FILE.unlink(missing_ok=True)
+    r = subprocess.run(["schtasks", "/Run", "/TN", TASK], capture_output=True, text=True)
+    if r.returncode != 0:
+        install_task()
+        subprocess.run(["schtasks", "/Run", "/TN", TASK], capture_output=True, text=True)
+    for _ in range(40):
+        if _backend_up():
+            return "started"
+        time.sleep(0.5)
+    return "starting"
+
+
+def stop() -> str:
+    pid = supervisor_pid()
+    if not pid:
+        return "not running"
+    STATE.mkdir(parents=True, exist_ok=True)
+    STOP_FILE.write_text("stop")
+    for _ in range(40):
+        if not supervisor_pid():
+            return "stopped"
+        time.sleep(0.5)
+    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
+    return "stopped"
+
+
+WIDGET_TASK = "LocalAgentSocietyWidget"
+WIDGET_EXE_NAME = "Local Agent Society.exe"
+
+
+def widget_exe() -> Path:
+    return REPO / "widget-electron" / "dist" / "win-unpacked" / WIDGET_EXE_NAME
+
+
+def widget_running() -> bool:
+    out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {WIDGET_EXE_NAME}", "/NH"],
+                         capture_output=True, text=True).stdout
+    return WIDGET_EXE_NAME.lower() in out.lower()
+
+
+def install_widget_task() -> subprocess.CompletedProcess:
+    """The widget at logon, in the user's desktop: an SSH or service session has no screen."""
+    return subprocess.run(["schtasks", "/Create", "/F", "/TN", WIDGET_TASK, "/SC", "ONLOGON", "/RL", "LIMITED",
+                           "/IT", "/TR", f'"{widget_exe()}"'], capture_output=True, text=True)
+
+
+def start_widget() -> str:
+    if not widget_exe().exists():
+        return "not built (npm run build:win in widget-electron)"
+    if widget_running():
+        return "running"
+    if subprocess.run(["schtasks", "/Run", "/TN", WIDGET_TASK], capture_output=True).returncode != 0:
+        install_widget_task()
+        subprocess.run(["schtasks", "/Run", "/TN", WIDGET_TASK], capture_output=True)
+    return "launched"
+
+
+def stop_widget() -> str:
+    if not widget_running():
+        return "not running"
+    (REPO / "session" / "widget.running").unlink(missing_ok=True)
+    subprocess.run(["taskkill", "/IM", WIDGET_EXE_NAME, "/T", "/F"], capture_output=True)
+    return "stopped"
+
+
+def _backend_up() -> bool:
+    import urllib.request
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8700/health", timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["supervise"]:
+        supervise()
+    else:
+        print({"start": start, "stop": stop}.get((sys.argv[1:] or ["?"])[0], lambda: "usage: supervise|start|stop")())

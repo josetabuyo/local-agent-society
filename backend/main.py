@@ -369,15 +369,13 @@ TTS_DRAINER_LOCK = DATA_DIR / "tts-drainer.lock"
 
 
 def _acquire_drainer_lock():
-    import fcntl
+    from cli.oscompat import try_lock_exclusive
     TTS_DRAINER_LOCK.parent.mkdir(parents=True, exist_ok=True)
     handle = open(TTS_DRAINER_LOCK, "a")
-    try:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if try_lock_exclusive(handle):
         return handle
-    except OSError:
-        handle.close()
-        return None
+    handle.close()
+    return None
 
 
 def tts_drainer():
@@ -1663,6 +1661,9 @@ class VoiceSessionRequest(BaseModel):
     resume: Optional[str] = None   # a conversation id, or "--last" (this folder's latest)
 
 
+from cli.oscompat import login_shell_argv
+
+
 def _login_shell() -> str:
     """The user's login shell: launchd's PATH has no claude/codex/node, a login shell has the terminal's."""
     if os.environ.get("SHELL"):
@@ -1691,7 +1692,8 @@ def start_voice_session(name: str, body: VoiceSessionRequest):
         resume = ["resume", body.resume] if body.runtime == "codex" else ["--resume", body.resume]
     line = " ".join(["las", *VOICE_RUNTIMES[body.runtime], "--no-widget", *resume])
     try:
-        out = subprocess.run([_login_shell(), "-lc", line], cwd=entry["path"], capture_output=True, text=True,
+        argv = login_shell_argv(line) if _sys.platform == "win32" else [_login_shell(), "-lc", line]
+        out = subprocess.run(argv, cwd=entry["path"], capture_output=True, text=True,
                              timeout=30, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as err:
         raise HTTPException(status_code=500, detail=f"{line}: {err}")

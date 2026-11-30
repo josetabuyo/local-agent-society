@@ -33,6 +33,7 @@ Sinks (the low-level `las bridge <sink>` form):
   exec     run any command per message — Codex, a local model, a router —
            with the text on stdin, and send its output back to the sender
 """
+from cli.oscompat import open_url
 import errno
 import json
 import os
@@ -184,6 +185,8 @@ def _node() -> str:
 # missing — on uy-mac that stub failed with "Exec format error" and then
 # "claude native binary not installed", while `claude` typed by hand worked.
 NATIVE_CLAUDE_PATHS = ("~/.local/bin/claude", "~/.claude/local/claude")
+if sys.platform == "win32":
+    NATIVE_CLAUDE_PATHS = ("~/.local/bin/claude.exe", "~/.claude/local/claude.exe")
 
 
 def claude_bin() -> str:
@@ -212,7 +215,16 @@ def _exec(argv):
     wrapper on uy-mac that worked typed by hand. Do what the shell does. A
     binary the kernel still refuses (wrong architecture, truncated) gets a
     clear message instead of a traceback.
+
+    Windows has no exec: os.execv there starts a second process and ends this
+    one, and the console is then read by two programs at once. The child runs
+    with this process's own stdio instead, and its exit code becomes ours.
     """
+    if sys.platform == "win32":
+        try:
+            raise SystemExit(subprocess.call(argv))
+        except KeyboardInterrupt:
+            raise SystemExit(130)
     try:
         os.execvp(argv[0], argv)
     except OSError as exc:
@@ -363,6 +375,9 @@ def _las() -> str:
     said in the shell that happened to run `las claude`, and a shell without
     nvm produced a binary that did not exist. `las bridge claude` resolves
     node at spawn time instead (see _node)."""
+    if sys.platform == "win32":
+        from cli.oscompat import las_executable
+        return las_executable() or "las"
     return shutil.which("las") or sys.argv[0] or "las"
 
 
@@ -421,7 +436,7 @@ def _reopen_widget(name: str) -> None:
     """Same URL-scheme reopen `las widget` does: the widget lands on THIS Space, the one the terminal is on."""
     if sys.platform != "darwin":
         return
-    subprocess.run(["open", f"localagentsociety://{quote(name, safe='')}?action=reopen"], check=False)
+    open_url(f"localagentsociety://{quote(name, safe='')}?action=reopen")
 
 
 def _chain(name: str | None, *, widget: bool = True) -> None:

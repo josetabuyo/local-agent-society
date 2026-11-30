@@ -4,6 +4,7 @@ The map window reads it; this is how elements get on it. Every command here
 is a thin call to the backend's /agents/{name}/map, so the CLI, the API and
 the window always agree.
 """
+from cli.oscompat import open_url
 import subprocess
 from pathlib import Path
 from urllib.parse import quote
@@ -63,7 +64,7 @@ def map_group(ctx, name):
 
 def _open(name: str) -> None:
     # Like `las widget`: the app recreates the window on the current Space.
-    subprocess.run(["open", f"localagentsociety://{quote(name, safe='')}?action=map"], check=False)
+    open_url(f"localagentsociety://{quote(name, safe='')}?action=map")
     click.echo(f"Map opened for {name} — add elements with `las map add`.")
 
 
@@ -79,7 +80,7 @@ def map_open(ctx, name):
 def map_global():
     """Open the global panel: every agent of this Mac, the society's archive and the
     settings shared by every widget. Works from any folder, agent or not."""
-    subprocess.run(["open", "localagentsociety://society?action=global"], check=False)
+    open_url("localagentsociety://society?action=global")
     click.echo("Global panel opened — every agent of this Mac.")
 
 

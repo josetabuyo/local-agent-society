@@ -43,7 +43,8 @@ export class ExecSink {
       const [file, args] = isWin ? [process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', line]] : [this.shell, ['-lc', line]];
       const child = this.spawnImpl(file, args, {
         cwd: this.cwd,
-        env: { ...process.env, LAS_AGENT: agent, LAS_AGENT_DIR: this.cwd, LAS_FROM: envelope.from, LAS_KIND: envelope.kind, LAS_SOURCE: envelope.source, LAS_TEXT: envelope.text, LAS_MSG_ID: envelope.id },
+        // Windows pipes carry the console code page unless the program is told otherwise.
+        env: { ...process.env, ...(isWin ? { PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' } : {}), LAS_AGENT: agent, LAS_AGENT_DIR: this.cwd, LAS_FROM: envelope.from, LAS_KIND: envelope.kind, LAS_SOURCE: envelope.source, LAS_TEXT: envelope.text, LAS_MSG_ID: envelope.id },
         stdio: ['pipe', 'pipe', 'inherit'],
       });
       let out = '';

@@ -314,12 +314,9 @@ def codex_notify(payload: dict, fetch=None, send=None, now=time.time, post=None,
 
 # ── installing both ─────────────────────────────────────────────────────────
 def _las_bin() -> str:
-    """This very `las` (the one running), else the one on PATH — always a file named `las`."""
-    me = Path(sys.argv[0])
-    if me.name == "las" and os.access(me, os.X_OK):
-        return str(me.absolute())
-    found = shutil.which("las")
-    return found if found and Path(found).name == "las" else "las"
+    """This very `las` (the one running), else the one on PATH — always a file named `las` (`las.exe`)."""
+    from cli.oscompat import las_executable
+    return las_executable() or "las"
 
 
 def claude_settings_path() -> Path:

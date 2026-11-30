@@ -11,6 +11,14 @@ import { spawn } from 'node:child_process';
 import readline from 'node:readline';
 import { KIND } from '../envelope.js';
 
+/** How a literal command line runs: the login shell on POSIX, PowerShell on Windows (UTF-8 out). */
+export function shellArgv(command, shell, platform = process.platform) {
+  if (platform === 'win32') {
+    return ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `[Console]::OutputEncoding=[Text.Encoding]::UTF8; ${command}`]];
+  }
+  return [shell, ['-lc', command]];
+}
+
 export class ShellSink {
   constructor({
     cwd = process.cwd(),
@@ -68,7 +76,8 @@ export class ShellSink {
 
   run(command) {
     return new Promise((resolve, reject) => {
-      const child = this.spawnImpl(this.shell, ['-lc', command], { cwd: this.cwd, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+      const [file, args] = shellArgv(command, this.shell);
+      const child = this.spawnImpl(file, args, { cwd: this.cwd, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
       let output = '';
       const collect = (chunk) => {
         const s = chunk.toString('utf8');

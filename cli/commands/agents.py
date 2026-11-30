@@ -1,4 +1,5 @@
 import datetime
+from cli.oscompat import open_url
 import json
 import os
 import subprocess
@@ -142,7 +143,7 @@ def new(name, voice, locale, target_dir):
     click.echo(f"Registered '{name}' with backend.")
 
     # Launch widget
-    subprocess.run(["open", f"localagentsociety://{quote(name, safe='')}?action=reopen"], check=False)
+    open_url(f"localagentsociety://{quote(name, safe='')}?action=reopen")
     click.echo(f"Widget launched.")
 
     # Announce
@@ -988,10 +989,7 @@ def rename(old_name, new_name, pronunciation):
     # No-op (fire-and-forget, same as the other `open localagentsociety://`
     # calls in this file) if no window is open for old_name or the app isn't
     # running at all.
-    subprocess.run(
-        ["open", f"localagentsociety://{quote(old_name, safe='')}?action=rename&to={quote(new_name, safe='')}"],
-        check=False,
-    )
+    open_url(f"localagentsociety://{quote(old_name, safe='')}?action=rename&to={quote(new_name, safe='')}")
 
     if cwd_agent_file:
         try:
@@ -1057,7 +1055,7 @@ def deactivate(name):
     """Mark an agent inactive and close its widget (does not touch its Claude Code session)."""
     name = resolve_agent_name(name)
     api.post(f"/agents/{name}/inactive", {})
-    subprocess.run(["open", f"localagentsociety://{quote(name, safe='')}?action=close"], check=False)
+    open_url(f"localagentsociety://{quote(name, safe='')}?action=close")
     click.echo(f"{name}: inactive.")
 
 
@@ -1076,7 +1074,7 @@ def archive_agent_cmd(name):
     """Archive a whole agent: off the society tree and the phone's panel, its widget closed. Nothing is deleted."""
     name = resolve_agent_name(name)
     api.post(f"/agents/{name}/archived", {})
-    subprocess.run(["open", f"localagentsociety://{quote(name, safe='')}?action=close"], check=False)
+    open_url(f"localagentsociety://{quote(name, safe='')}?action=close")
     click.echo(f"{name}: archived (`las agent unarchive {name}` brings it back).")
 
 
@@ -1133,7 +1131,7 @@ def _reload_widgets(name: str | None, force: bool) -> None:
         while _mic_is_recording():
             time.sleep(2)
     target = quote(name, safe="") if name else ""
-    subprocess.run(["open", f"localagentsociety://{target}?action=reload"], check=False)
+    open_url(f"localagentsociety://{target}?action=reload")
     click.echo(f"Widget reload requested for {name}." if name else "Reload requested for every open widget.")
 
 
@@ -1148,7 +1146,7 @@ def widget(name, reload_, force):
     if reload_:
         _reload_widgets(name, force)
         return
-    subprocess.run(["open", f"localagentsociety://{quote(name, safe='')}?action=reopen"], check=False)
+    open_url(f"localagentsociety://{quote(name, safe='')}?action=reopen")
     # `open` on the URL scheme only asks macOS to route the request to the
     # handler app — it returns success even if that app then fails to launch
     # (e.g. a corrupted dist/ build). Poll for the actual process instead of
@@ -1188,7 +1186,7 @@ def widgets_all(reload_, force):
     for name, info in data.items():
         if info.get("inactive"):
             continue
-        subprocess.run(["open", f"localagentsociety://{quote(name, safe='')}?action=reopen"], check=False)
+        open_url(f"localagentsociety://{quote(name, safe='')}?action=reopen")
         click.echo(f"  ↺ {name}")
 
 

@@ -43,13 +43,23 @@ def status():
 @click.command("start")
 def start_cmd():
     """Start the backend and tray app."""
-    _run_script("start.sh")
+    if sys.platform == "win32":
+        from cli import winservice
+        click.echo(f"Services   → {winservice.start()}")
+        click.echo(f"Society    → {winservice.start_widget()}")
+    else:
+        _run_script("start.sh")
     print_update_notice()
 
 
 @click.command("stop")
 def stop_cmd():
     """Stop the backend and tray app."""
+    if sys.platform == "win32":
+        from cli import winservice
+        click.echo(f"Society    → {winservice.stop_widget()}")
+        click.echo(f"Services   → {winservice.stop()}")
+        return
     _run_script("stop.sh")
 
 
@@ -57,6 +67,12 @@ def stop_cmd():
 @click.option("--force", is_flag=True, help="Restart even while a mic dictation is recording.")
 def restart_cmd(force):
     """Restart the backend + widget — if a mic dictation is recording, beep and wait for it to end first."""
+    if sys.platform == "win32":
+        from cli import winservice
+        winservice.stop_widget()
+        click.echo(f"Services   → {winservice.stop()} → {winservice.start()}")
+        winservice.start_widget()
+        return
     _run_script("restart-widget.sh", *(["--force"] if force else []))
 
 
