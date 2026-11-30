@@ -1,23 +1,48 @@
 # Local Agent Society — Windows installer (docs/WINDOWS.md).
 #
-#   First time, from PowerShell in the folder where the repo should live:
-#     git clone https://github.com/josetabuyo/local-agent-society.git
-#     cd local-agent-society
-#     powershell -ExecutionPolicy Bypass -File install.ps1 -EnvName joel-win
+#   One line, in PowerShell (no Administrator needed):
+#     irm https://raw.githubusercontent.com/josetabuyo/local-agent-society/main/install.ps1 | iex
 #
-#   After that, `las update` runs it again (-Update) after every pull.
+#   That clones the repo into $HOME\Development (Git is installed first if
+#   missing) and runs this file from the clone. It asks for this machine's name
+#   in the society and, optionally, a friend machine's key to pair with.
+#   `las update` runs it again with -Update after every pull, asking nothing.
 #
-# Idempotent: every step checks before it acts. Nothing needs Administrator.
-# -EnvName names this machine in the society (unique, e.g. "joel-win"). It is
-# only used the first time, to create vortexia.env with a fresh Nostr identity.
-param(
-    [string]$EnvName = "",
-    [switch]$Update
-)
+#   By hand: powershell -ExecutionPolicy Bypass -File install.ps1 [-EnvName joel-win] [-Update]
+#
+# Idempotent: every step checks before it acts. No param() block: `irm | iex`
+# evaluates the text, and the flags are read from $args either way.
+$Update = $args -contains "-Update"
+$EnvName = ""
+$i = [array]::IndexOf($args, "-EnvName"); if ($i -ge 0 -and $i + 1 -lt $args.Count) { $EnvName = $args[$i + 1] }
+$Interactive = -not $Update -and [Environment]::UserInteractive
+
 # Not "Stop": Windows PowerShell 5.1 turns any stderr line of a native program
 # (pip's warnings, npm's notices) into a terminating error. Exit codes decide.
 $ErrorActionPreference = "Continue"
 $ProgressPreference = "SilentlyContinue"
+
+# ── bootstrap: run from `irm | iex`, there is no checkout yet ────────────────
+if (-not $PSScriptRoot) {
+    function Refresh-Path0 { $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User") }
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+        Write-Host "Installing Git..."
+        $rel = Invoke-RestMethod https://api.github.com/repos/git-for-windows/git/releases/latest
+        $asset = $rel.assets | Where-Object name -like "Git-*-64-bit.exe" | Select-Object -First 1
+        $dest = Join-Path $env:TEMP "git-setup.exe"
+        Invoke-WebRequest $asset.browser_download_url -OutFile $dest
+        Start-Process $dest -ArgumentList "/VERYSILENT /NORESTART /NOCANCEL /SP- /CURRENTUSER" -Wait
+        Refresh-Path0
+    }
+    $dev = Join-Path $env:USERPROFILE "Development"
+    $clone = Join-Path $dev "local-agent-society"
+    New-Item -ItemType Directory -Force $dev | Out-Null
+    if (Test-Path (Join-Path $clone ".git")) { git -C $clone pull -q --no-rebase --no-edit }
+    else { git clone -q https://github.com/josetabuyo/local-agent-society.git $clone }
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $clone "install.ps1") @args
+    return
+}
+
 $Repo = $PSScriptRoot
 $Root = Split-Path $Repo -Parent
 $Vortexia = Join-Path $Root "vortexia"
@@ -138,6 +163,11 @@ Copy-Item -Force (Join-Path $Repo ".claude\skills\las-agent\SKILL.md") (Join-Pat
 # ── 6. This machine's identity in the society (first time only) ──────────────
 Step "6/8" "Society identity"
 $envFile = Join-Path $Vortexia "vortexia.env"
+if (-not (Test-Path $envFile) -and -not $EnvName -and $Interactive) {
+    $suggest = ($env:USERNAME + "-win").ToLower() -replace "[^a-z0-9-]", ""
+    $EnvName = Read-Host "         Name of this machine in the society (Enter = $suggest)"
+    if (-not $EnvName) { $EnvName = $suggest }
+}
 if (-not (Test-Path $envFile)) {
     if ($EnvName) {
         Push-Location $Vortexia
@@ -155,6 +185,29 @@ if (-not (Test-Path $envFile)) {
     } else {
         Write-Host "         single-machine mode (run again with -EnvName NAME to join other machines)"
     }
+}
+
+# Pair with a friend machine: each side adds the other's public key once.
+if ($Interactive -and (Test-Path $envFile)) {
+    $friend = Read-Host "         Pair with a friend machine now? Its name (e.g. ba-mac), or Enter to skip"
+    if ($friend) {
+        $key = Read-Host "         $friend's public key"
+        if ($key) {
+            Push-Location $Vortexia; node src/index.js friends add $friend $key; Pop-Location
+            Write-Host "         On $friend, run: vortexia friends add <this machine's name> <this machine's key>"
+        }
+    }
+}
+
+# Windows Firewall asks about node.exe the first time vortexia listens (LAN
+# peers and the phone reach it on 9000/9001). Answer it once, here: allowed on
+# private networks, blocked on public ones. Needs one UAC confirmation.
+if ($Interactive -and -not (Get-NetFirewallRule -DisplayName "Local Agent Society (Node*" -ErrorAction SilentlyContinue)) {
+    $node = (Get-Command node).Source
+    $rules = "New-NetFirewallRule -DisplayName 'Local Agent Society (Node, private)' -Program '$node' -Direction Inbound -Action Allow -Profile Private | Out-Null; " +
+             "New-NetFirewallRule -DisplayName 'Local Agent Society (Node, public)' -Program '$node' -Direction Inbound -Action Block -Profile Public | Out-Null"
+    try { Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList "-NoProfile -Command $rules" }
+    catch { Write-Host "         firewall rule skipped (Windows may ask about Node.js once: 'Cancel' is fine)" }
 }
 
 # ── 7. Claude Code channel + end-of-turn hooks ────────────────────────────────

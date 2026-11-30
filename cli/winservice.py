@@ -140,11 +140,13 @@ def task_command() -> str:
 
 
 def install_task() -> subprocess.CompletedProcess:
-    """Register the logon task, running in the user's session, no elevation."""
-    # schtasks' /TR runs from System32; the module must be found from the repo.
-    tr = f'cmd /c cd /d "{REPO}" && {task_command()}'
+    """Register the logon task, running in the user's session, no elevation.
+
+    pythonw.exe straight, no `cmd /c` wrapper: a wrapper is a console window the
+    user sees at every logon. The venv has LAS installed editable, so
+    `-m cli.winservice` resolves from any working directory (schtasks' is System32)."""
     return subprocess.run(["schtasks", "/Create", "/F", "/TN", TASK, "/SC", "ONLOGON", "/RL", "LIMITED",
-                           "/IT", "/TR", tr], capture_output=True, text=True)
+                           "/IT", "/TR", task_command()], capture_output=True, text=True)
 
 
 def remove_task() -> None:
