@@ -179,23 +179,19 @@ if (-not (Test-Path $envFile)) {
           "VORTEXIA_NOSTR_SECRET_KEY=$sk",
           "VORTEXIA_RELAY_ENV_NAMES=$EnvName") |
             Set-Content -Encoding ascii $envFile
-        Write-Host "         this machine is '$EnvName' - public key (give it to whoever pairs with you):"
-        Write-Host "         $pk"
+        Write-Host "         this machine is '$EnvName' in the society"
     } else {
         Write-Host "         single-machine mode (run again with -EnvName NAME to join other machines)"
     }
 }
 
-# Pair with a friend machine: each side adds the other's public key once.
+# Pair with a friend machine: each side pastes the other's code once (`las pair`).
 if ($Interactive -and (Test-Path $envFile)) {
-    $friend = Read-Host "         Pair with a friend machine now? Its name (e.g. ba-mac), or Enter to skip"
-    if ($friend) {
-        $key = Read-Host "         $friend's public key"
-        if ($key) {
-            Push-Location $Vortexia; node src/index.js friends add $friend $key; Pop-Location
-            Write-Host "         On $friend, run: vortexia friends add <this machine's name> <this machine's key>"
-        }
-    }
+    Write-Host ""
+    las pair
+    $code = Read-Host "         Paste your friend's code (vxfriend:...), or Enter to do it later with 'las pair <code>'"
+    if ($code) { las pair $code | Select-Object -First 1 }
+    Write-Host ""
 }
 
 # Windows Firewall asks about node.exe the first time vortexia listens (LAN
