@@ -41,7 +41,7 @@ and `las claude`. From then on, `las update` keeps the PC current.
 Working: backend and vortexia at logon (`cli/winservice.py`, Task Scheduler);
 `las start|stop|restart|update`; `install.ps1`; the widget (`npm run build:win`)
 on the desktop with Kokoro voice; `las speak|agent new|send|poll|status`;
-federation (`System@ba-win` ↔ `LocalAgentSociety@ba-mac` over Nostr); the Claude
+federation (`System@ba-win` ↔ `dev-LAS@ba-mac` over Nostr); the Claude
 channel registered and the hooks pinned to `las.exe`; `las claude` with the live
 channel (2026-11-30: probe acked, a ba-mac message answered live). The first
 `las claude` shows Claude Code's "development channels" warning: press Enter.

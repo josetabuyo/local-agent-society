@@ -22,7 +22,7 @@ las ports audit
 4. Register the correct port for that project: `las ports claim "APP" --port PORT`
 5. Notify the agent via TTY injection:
    ```bash
-   las agent inject AgentName "Port PORT was re-assigned to you. Update your config to use PORT." --from LocalAgentSociety
+   las agent inject AgentName "Port PORT was re-assigned to you. Update your config to use PORT." --from dev-LAS
    ```
 
 ### 3. For each GHOST (registered but not running)

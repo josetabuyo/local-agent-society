@@ -169,7 +169,7 @@ The old `voice` key (a macOS `say` name: Paulina, Samantha, Jorge…) is retired
 
 ```bash
 # English (locale en-US), response_length_hint: 40
-las speak "Reporting: widget chat bubbles done. LocalAgentSociety." --name LocalAgentSociety
+las speak "Reporting: widget chat bubbles done. dev-LAS." --name dev-LAS
 
 # Spanish (locale es-MX)
 las speak "Reportando: base de datos migrada. Robotics." --name Robotics
@@ -249,7 +249,7 @@ las agent inject <OtherAgent> "Port <PORT> is needed — can you release it?" --
 
 | Agent | Path | Stack | Ports |
 |--------|------|-------|---------|
-| LocalAgentSociety | `local-agent-society` | — | 8700 |
+| dev-LAS | `local-agent-society` | — | 8700 |
 | Garantido | `Garantido` | Next.js 16 + Turbopack | 8765, 8010, 9001 |
 | NeuroFlow | `NeuroFlow` | Vite frontend | 5181, 8510 |
 | Forti | `Forti` | — | — |
