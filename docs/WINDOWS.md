@@ -9,7 +9,54 @@ second Windows PC on ba-mac's LAN is the test bench.
 The 2026-08-31 punch list this replaces predates Kokoro, the bridge, sessions
 and the relay. Its findings are folded in below.
 
-## Where things stand
+## Install on a new Windows PC (Joel's case)
+
+The PC needs Windows 10/11, an internet connection, and Claude Code with a
+logged-in account (`irm https://claude.ai/install.ps1 | iex`, then `claude` once
+to log in). In PowerShell (no Administrator needed):
+
+```powershell
+mkdir $HOME\Development -Force; cd $HOME\Development
+git clone https://github.com/josetabuyo/local-agent-society.git   # needs Git: winget install Git.Git
+cd local-agent-society
+powershell -ExecutionPolicy Bypass -File install.ps1 -EnvName joel-win
+```
+
+`install.ps1` installs whatever is missing (Python 3.12, Node 22), builds
+everything, downloads the voice model, and prints this machine's **public key**.
+To pair with ba-mac, each side adds the other once:
+
+```powershell
+# on the Windows PC (ba-mac's key comes from José)
+node $HOME\Development\vortexia\src\index.js friends add ba-mac <ba-mac-pubkey>
+# on ba-mac
+node ~/Development/vortexia/src/index.js friends add joel-win <joel-win-pubkey>
+```
+
+Then, in a new terminal: `cd` to the agent's folder, `las agent new Name --locale es-MX`,
+and `las claude`. From then on, `las update` keeps the PC current.
+
+## Status (2026-11-29, verified on ba-win)
+
+Working: backend and vortexia at logon (`cli/winservice.py`, Task Scheduler);
+`las start|stop|restart|update`; `install.ps1`; the widget (`npm run build:win`)
+on the desktop with Kokoro voice; `las speak|agent new|send|poll|status`;
+federation (`System@ba-win` ↔ `LocalAgentSociety@ba-mac` over Nostr); the Claude
+channel registered and the hooks pinned to `las.exe`.
+
+Still to verify or port: `las claude` with the live channel (registered, not yet
+run interactively), mic dictation in the widget, `las codex` and the PTY fallback
+(`cli/pty_session.py` needs ConPTY/pywinpty), the terminal buttons (⧉ ⌖ ✕ via
+Windows Terminal), and a green Windows run of the POSIX-only tests.
+
+Known Windows specifics: Windows PowerShell 5.1 treats a native program's stderr
+as an error (install.ps1 checks exit codes instead); a process started from an
+SSH session dies with it (that is why everything runs from logon tasks); Node's
+`localhost` may resolve to ::1 (children get `LAS_REGISTRY_URL=http://127.0.0.1:8700`);
+one unreachable Nostr relay crashes vortexia (reported to Vortexia; install.ps1 pins
+three relays that answer).
+
+## Where things stood before the port
 
 - **Already portable:**
   - Vortexia: Node, aedes and MQTT.
