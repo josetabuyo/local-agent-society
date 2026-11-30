@@ -99,6 +99,9 @@ Step "1/8" "vortexia"
 if (-not (Test-Path (Join-Path $Vortexia ".git"))) {
     git clone -q https://github.com/haciendo/vortexia.git $Vortexia
 } elseif ($Update) {
+    # npm rewrites package-lock.json on install; a checkout with that change
+    # (or line-ending noise) refuses to pull. Nothing here is edited by hand.
+    git -C $Vortexia checkout -q -- package-lock.json 2>$null
     git -C $Vortexia pull -q --no-rebase --no-edit
 }
 Push-Location $Vortexia; npm install --no-audit --no-fund -q 2>&1 | Out-Null; Check "npm install (vortexia)"; Pop-Location
