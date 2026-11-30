@@ -42,10 +42,11 @@ Working: backend and vortexia at logon (`cli/winservice.py`, Task Scheduler);
 `las start|stop|restart|update`; `install.ps1`; the widget (`npm run build:win`)
 on the desktop with Kokoro voice; `las speak|agent new|send|poll|status`;
 federation (`System@ba-win` ↔ `LocalAgentSociety@ba-mac` over Nostr); the Claude
-channel registered and the hooks pinned to `las.exe`.
+channel registered and the hooks pinned to `las.exe`; `las claude` with the live
+channel (2026-11-30: probe acked, a ba-mac message answered live). The first
+`las claude` shows Claude Code's "development channels" warning: press Enter.
 
-Still to verify or port: `las claude` with the live channel (registered, not yet
-run interactively), mic dictation in the widget, `las codex` and the PTY fallback
+Still to verify or port: mic dictation in the widget, `las codex` and the PTY fallback
 (`cli/pty_session.py` needs ConPTY/pywinpty), the terminal buttons (⧉ ⌖ ✕ via
 Windows Terminal), and a green Windows run of the POSIX-only tests.
 
