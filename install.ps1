@@ -207,6 +207,11 @@ if ($Interactive -and -not (Get-NetFirewallRule -DisplayName "Local Agent Societ
 
 # ── 7. Claude Code channel + end-of-turn hooks ────────────────────────────────
 Step "7/8" "Claude Code integration"
+if (-not (Have claude) -and -not $Update) {
+    Write-Host "         installing Claude Code..."
+    Invoke-RestMethod https://claude.ai/install.ps1 | Invoke-Expression *> $null
+    $env:Path = (Join-Path $env:USERPROFILE ".local\bin") + ";" + $env:Path
+}
 if (Have claude) { las claude register | Out-Null } else { Write-Host "         Claude Code not found - install it: irm https://claude.ai/install.ps1 | iex ; then run 'las claude register'" }
 las hook install | Out-Null
 
