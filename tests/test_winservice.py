@@ -60,3 +60,11 @@ def test_login_shell_and_las_executable_per_os(monkeypatch):
     monkeypatch.setattr(o, "WINDOWS", False)
     monkeypatch.setenv("SHELL", "/bin/zsh")
     assert o.login_shell_argv("las x") == ["/bin/zsh", "-lc", "las x"]
+
+
+def test_the_backend_gets_this_machines_federation_name_from_vortexia_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("VORTEXIA_ROOT", str(tmp_path))
+    monkeypatch.delenv("VORTEXIA_ENV_NAME", raising=False)
+    assert "VORTEXIA_ENV_NAME" not in w.children()["backend"]["env"]
+    (tmp_path / "vortexia.env").write_text("# x\nVORTEXIA_ENV_NAME=ba-win\nVORTEXIA_NOSTR_SECRET_KEY=s\n")
+    assert w.children()["backend"]["env"]["VORTEXIA_ENV_NAME"] == "ba-win"

@@ -100,9 +100,9 @@ def _request(method: str, path: str, data: Optional[dict] = None, timeout: Optio
         sys.exit(1)
 
 
-def get(path):
+def get(path, timeout=None):
     """Send a GET request to ``path`` and return the parsed JSON response."""
-    return _request("get", path)
+    return _request("get", path, timeout=timeout)
 
 
 def post(path, data=None, timeout=None):

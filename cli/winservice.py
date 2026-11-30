@@ -50,10 +50,27 @@ def node_exe() -> str:
     return shutil.which("node") or r"C:\Program Files\nodejs\node.exe"
 
 
+def env_name() -> str | None:
+    """VORTEXIA_ENV_NAME from vortexia.env, if this machine is federated."""
+    try:
+        for line in (vortexia_dir() / "vortexia.env").read_text(encoding="utf-8").splitlines():
+            key, _, value = line.strip().partition("=")
+            if key == "VORTEXIA_ENV_NAME" and value.strip():
+                return value.strip()
+    except OSError:
+        pass
+    return None
+
+
 def children() -> dict[str, dict]:
     """What the supervisor keeps alive: name → argv, cwd, env."""
     env = dict(os.environ, PYTHONUTF8="1", PYTHONPATH=str(REPO),
                LAS_REGISTRY_URL=os.environ.get("LAS_REGISTRY_URL", "http://127.0.0.1:8700"))
+    # This machine's federation name: on macOS the backend's launchd plist carries
+    # it; here vortexia.env is the one place it is written, and both read it.
+    name = env_name()
+    if name and not env.get("VORTEXIA_ENV_NAME"):
+        env["VORTEXIA_ENV_NAME"] = name
     host = os.environ.get("LAS_BACKEND_HOST", "127.0.0.1")
     return {
         "backend": {"argv": [str(venv_python()), "-m", "uvicorn", "main:app", "--host", host, "--port", "8700"],

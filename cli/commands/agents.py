@@ -518,7 +518,9 @@ def poll(name, timeout):
     listen` already holds the mailbox — that listener is the delivery path.
     """
     name = resolve_agent_name(name)
-    result = api.get(f"/agents/{name}/vortexia/poll?timeout={timeout}")
+    # The backend drains the mailbox while it waits: a client that gives up first
+    # would drop what it drained. Wait for the poll itself plus a margin.
+    result = api.get(f"/agents/{name}/vortexia/poll?timeout={timeout}", timeout=timeout + 10)
     messages = result.get("messages", [])
     if not messages:
         click.echo(f"{name}: no pending messages.")
