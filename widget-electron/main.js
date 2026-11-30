@@ -452,7 +452,10 @@ function createWidgetWindow(name, { forgetPosition = false } = {}) {
     // A mini widget has one size: no resize, native or by the grip.
     resizable: !prefs.iconMode,
     alwaysOnTop: prefs.alwaysOnTop !== false,
-    skipTaskbar: true,
+    // Windows shows a taskbar-less (tool) window on EVERY virtual desktop; a
+    // widget belongs to the desktop it was opened on, as on a macOS Space.
+    // So on Windows it keeps its taskbar button, which also helps find it.
+    skipTaskbar: process.platform !== 'win32',
     transparent: true,
     backgroundColor: '#00000000',
     webPreferences: {

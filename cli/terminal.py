@@ -104,7 +104,16 @@ def _write(data: bytes, tty: str | None = None, fd: int | None = None) -> bool:
 def set_terminal_title(text: str, tty: str | None = None, fd: int | None = None) -> bool:
     """Write the title escape to a tty path, or to an fd (the real stdout of a
     launcher). Best effort: False when there is no terminal to write to."""
-    return _write(TITLE_OSC.format(text=" ".join(text.split())).encode(), tty, fd)
+    text = " ".join(text.split())
+    if sys.platform == "win32" and tty is None:
+        # The console's code page (850, 1252) mangles UTF-8 bytes in an escape
+        # ("System ┬À claude"); the console API takes the title as Unicode.
+        try:
+            import ctypes
+            return bool(ctypes.windll.kernel32.SetConsoleTitleW(text))
+        except (AttributeError, OSError):
+            return False
+    return _write(TITLE_OSC.format(text=text).encode(), tty, fd)
 
 
 def ring_bell(tty: str) -> bool:
