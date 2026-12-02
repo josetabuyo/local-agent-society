@@ -42,6 +42,10 @@ def app_module(tmp_path, monkeypatch):
 
     monkeypatch.setattr(main, "QUEUE_FILE", tmp_path / "queue.json")
     monkeypatch.setattr(main, "MUTED_FILE", tmp_path / "muted.json")
+    # This machine's own switches must not leak in: mute-all, nearby machines, apps on the mic.
+    monkeypatch.setattr(main, "MUTE_ALL_FILE", tmp_path / "mute_all.json")
+    monkeypatch.setattr(main, "_neighbors", main.nb.NeighborList(tmp_path / "nearby.json", main.load_json, main.save_json))
+    monkeypatch.setattr(main, "_apps_talking", [])
     # Short grace / no inter-clip gap so the "nobody claimed it" valve and the
     # happy path both run in well under a second.
     monkeypatch.setattr(main, "SPEAK_PICKUP_GRACE_S", 0.2)
