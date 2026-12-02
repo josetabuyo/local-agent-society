@@ -216,6 +216,18 @@
     }
   });
   window.las.onUpdateStatus(applyUpdateStatus);
+
+  // 🔇: every agent on this computer silent (same switch as `las mute` and the tray).
+  const muteAllBtn = $('muteAllBtn');
+  function applyMuteAll(on) {
+    muteAllBtn.textContent = on ? '🔇' : '🔊';
+    muteAllBtn.classList.toggle('active', on);
+    muteAllBtn.title = on ? 'All agents muted — click to let them speak again' : 'Mute every agent on this computer';
+    muteAllBtn.dataset.on = on ? '1' : '';
+  }
+  muteAllBtn.addEventListener('click', async () => applyMuteAll(await window.las.setMuteAll(!muteAllBtn.dataset.on)));
+  window.las.getMuteAll().then(applyMuteAll).catch(() => {});
+  setInterval(() => window.las.getMuteAll().then(applyMuteAll).catch(() => {}), 5000);
   window.las.getUpdateStatus().then(applyUpdateStatus).catch(() => {});
   $('pairingOpen').addEventListener('click', () => window.las.openPairing());
 

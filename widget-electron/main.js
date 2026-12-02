@@ -45,7 +45,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const { spawn, execFile } = require('node:child_process');
 const Store = require('electron-store');
-const { createTray } = require('./tray');
+const { createTray, fetchMuteAll, setMuteAll } = require('./tray');
 const { createBubbles } = require('./bubbles');
 const spaces = require('./lib/spaces');
 
@@ -1996,6 +1996,12 @@ ipcMain.handle('map:open', (_event, name) => openMapWindow(name));
 
 // ── the global panel (`las map global`): every agent of the Mac, the society's
 // archive and the settings shared by every widget — one window, no agent behind it.
+ipcMain.handle('mute-all:get', () => fetchMuteAll(REGISTRY_URL));
+ipcMain.handle('mute-all:set', async (_event, on) => {
+  await setMuteAll(REGISTRY_URL, Boolean(on));
+  return fetchMuteAll(REGISTRY_URL);
+});
+
 let globalMapWindow = null;
 
 function openGlobalMapWindow() {
@@ -2691,6 +2697,8 @@ async function connectVortexia(name, win) {
     // las/speak is a shared topic (every agent's widget subscribes to it);
     // only forward speak requests actually addressed to this agent.
     if (envelope && envelope.kind === 'speak' && envelope.to !== name) return;
+    // `las mute` / the tray's "Mute all agents": every widget stops its clip now.
+    if (envelope && envelope.kind === 'speak-stop') { win.webContents.send('speech:stop'); return; }
     win.webContents.send('vortexia:message', envelope, topic);
     maybeBubble(name, win, envelope);
   });

@@ -37,8 +37,26 @@ async function fetchAgentNames(registryUrl) {
   }
 }
 
+async function fetchMuteAll(registryUrl) {
+  try {
+    const res = await fetch(`${registryUrl}/mute-all`);
+    return res.ok ? Boolean((await res.json()).on) : false;
+  } catch {
+    return false;
+  }
+}
+
+/** Every agent on this machine silent (on) or speaking again (off) — same as `las mute` / `las unmute`. */
+async function setMuteAll(registryUrl, on) {
+  try {
+    await fetch(`${registryUrl}/mute-all`, { method: on ? 'POST' : 'DELETE' });
+  } catch {
+    // backend down: nothing speaks anyway
+  }
+}
+
 async function buildMenu({ registryUrl, onSelectAgent, onReload, onQuit }) {
-  const names = await fetchAgentNames(registryUrl);
+  const [names, allMuted] = await Promise.all([fetchAgentNames(registryUrl), fetchMuteAll(registryUrl)]);
   const agentItems = names.length
     ? names.map((n) => ({ label: n, click: () => onSelectAgent(n) }))
     : [{ label: '(no agents registered)', enabled: false }];
@@ -47,6 +65,8 @@ async function buildMenu({ registryUrl, onSelectAgent, onReload, onQuit }) {
     { label: 'Local Agent Society — Electron widget (dev)', enabled: false },
     { type: 'separator' },
     ...agentItems,
+    { type: 'separator' },
+    { label: 'Mute all agents', type: 'checkbox', checked: allMuted, click: (item) => setMuteAll(registryUrl, item.checked) },
     { type: 'separator' },
     // Re-runs every widget's face from the checkout (main.js reloadWidgets):
     // a renderer/CSS/preload edit shows up without rebuilding or restarting.
@@ -74,4 +94,4 @@ function createTray(opts) {
   return tray;
 }
 
-module.exports = { createTray, buildMenu, fetchAgentNames };
+module.exports = { createTray, buildMenu, fetchAgentNames, fetchMuteAll, setMuteAll };

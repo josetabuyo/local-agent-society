@@ -233,6 +233,9 @@ contextBridge.exposeInMainWorld('las', {
    * command 'start' (same as a click on the mic button), 'stop' (stop and
    * send) or 'cancel' (stop, send nothing). */
   onSpeechStop: (cb) => ipcRenderer.on('speech:stop', () => cb()),
+  // Machine-wide mute (`las mute`): every agent on this Mac silent or not.
+  getMuteAll: () => ipcRenderer.invoke('mute-all:get'),
+  setMuteAll: (on) => ipcRenderer.invoke('mute-all:set', on),
   onMicRequest: (cb) => ipcRenderer.on('mic:request', (_event, command) => cb(command || 'start')),
   /** The phases of this widget's dictation, for the bubble that asked for
    * it: listening / transcribing / sent {text} / failed {error} / cancelled / idle. */

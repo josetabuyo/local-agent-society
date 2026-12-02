@@ -197,3 +197,18 @@ def test_las_version_prints_the_release_and_commit():
         result = CliRunner().invoke(cli, [flag])
         assert result.exit_code == 0, result.output
         assert result.output.strip() == f"las v{updater.version()} ({updater.head()[:7]})"
+
+
+def test_las_mute_and_unmute_flip_the_machine_wide_switch(monkeypatch):
+    from click.testing import CliRunner
+    from cli.main import cli
+    import cli.commands.mute as m
+    calls = []
+    monkeypatch.setattr(m.api, "post", lambda path, data=None, timeout=None: calls.append(("post", path)) or {"on": True})
+    monkeypatch.setattr(m.api, "delete", lambda path: calls.append(("delete", path)) or {"on": False})
+    monkeypatch.setattr(m.api, "get", lambda path, timeout=None: {"on": True})
+    r = CliRunner()
+    assert r.invoke(cli, ["mute"]).exit_code == 0
+    assert r.invoke(cli, ["unmute"]).exit_code == 0
+    assert "muted" in r.invoke(cli, ["mute", "--status"]).output
+    assert calls == [("post", "/mute-all"), ("delete", "/mute-all")]

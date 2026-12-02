@@ -44,6 +44,7 @@ QUEUE_FILE    = DATA_DIR / "queue.json"
 PORTS_FILE       = DATA_DIR / "ports.json"
 ATTRIBUTION_FILE = DATA_DIR / "attribution.json"
 MUTED_FILE    = DATA_DIR / "muted.json"
+MUTE_ALL_FILE = DATA_DIR / "mute_all.json"  # {"on": true}: every agent on this machine is silent
 INACTIVE_FILE      = DATA_DIR / "inactive.json"
 SESSIONS_FILE      = DATA_DIR / "sessions.json"
 WAKE_ENABLED_FILE  = DATA_DIR / "wake_enabled.json"
@@ -310,7 +311,7 @@ def _drain_one() -> bool:
     name = msg.get("name", "")
     with _muted_lock:
         muted = load_json(MUTED_FILE, [])
-    if name in muted:
+    if name in muted or _all_muted():
         return True
     text  = msg.get("text", "")
     if not text:
@@ -2657,6 +2658,34 @@ def _qualify_relayed_sender(envelope: dict) -> dict:
 
 
 # ── agent mute ────────────────────────────────────────────────────────────────
+
+def _all_muted() -> bool:
+    with _muted_lock:
+        return bool(load_json(MUTE_ALL_FILE, {}).get("on"))
+
+
+@app.get("/mute-all")
+def get_mute_all():
+    return {"on": _all_muted()}
+
+
+@app.post("/mute-all")
+def mute_all():
+    """Silence every agent on this machine: what is queued is dropped, and every
+    widget stops the clip it is playing (`speak-stop` on the shared speak topic)."""
+    with _muted_lock:
+        save_json(MUTE_ALL_FILE, {"on": True})
+    _vortexia_publish(SPEAK_TOPIC, {"id": f"speak-stop-{int(time.time() * 1000)}", "from": "queue",
+                                    "source": "system", "kind": "speak-stop", "ts": int(time.time() * 1000)})
+    return {"on": True}
+
+
+@app.delete("/mute-all")
+def unmute_all():
+    with _muted_lock:
+        save_json(MUTE_ALL_FILE, {"on": False})
+    return {"on": False}
+
 
 @app.post("/agents/{name}/mute")
 def mute_agent(name: str):
