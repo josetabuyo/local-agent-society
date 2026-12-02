@@ -27,6 +27,7 @@ import sys as _sys
 _sys.path.insert(0, str(Path(__file__).parent))  # backend/ — for `import vortexia_client` regardless of how main.py itself was imported
 import vortexia_client as vx
 import neighbors as nb
+import micwatch
 from logging_config import logger
 from cli.agent_config import (MAIN_SCREEN_KEY, on_main_screen, ARCHIVE_KEY, archive_of, archive_entry_id, archive_move, SECURITY_KEY, SECURITY_MODES, security_mode_of, FRIENDS_KEY, friends_of, with_friend, MAP_KEY, MAP_TYPES, map_element_id, map_elements_of, with_map_element, KIND_COMMAND, KIND_TITLE_REQUEST, TARGET_ALL, TARGET_DEFAULT, BrokenAgentConfig, accepts_only_commands,
                               descriptor_for, merge_config_patch, read_agent_config, sessions_config, title_request_text,
@@ -238,11 +239,12 @@ MIC_HOLD_TTL_S = 30.0
 _mic_hold_until = 0.0   # time.monotonic() deadline; 0 = not held
 _neighbors = nb.NeighborList(DATA_DIR / "nearby.json", load_json, save_json)
 _remote_holds = nb.RemoteHolds(MIC_HOLD_TTL_S)
+_apps_talking: list[str] = []   # other apps on the mic right now (backend/micwatch.py)
 
 
 def _mic_held() -> bool:
     """This machine's mic is open — or a neighbor's (see backend/neighbors.py)."""
-    return time.monotonic() < _mic_hold_until or _remote_holds.held()
+    return time.monotonic() < _mic_hold_until or _remote_holds.held() or bool(_apps_talking)
 
 
 def _wait_unless_held(event: threading.Event, timeout: float, step: float = 0.25) -> bool:
@@ -2002,16 +2004,20 @@ def hold_queue(req: QueueHoldRequest):
     global _mic_hold_until
     _mic_hold_until = time.monotonic() + MIC_HOLD_TTL_S if req.holding else 0.0
     # Neighbors go quiet too; each renewal here renews theirs.
-    for env in _neighbors.all():
-        _vortexia_publish(nb.SEND_TOPIC, {"to": env, "signal": nb.mic_hold_signal(req.holding)})
+    _signal_neighbors(req.holding or bool(_apps_talking))
     return {"ok": True, "held": _mic_held()}
+
+
+def _signal_neighbors(holding: bool) -> None:
+    for env in _neighbors.all():
+        _vortexia_publish(nb.SEND_TOPIC, {"to": env, "signal": nb.mic_hold_signal(holding)})
 
 
 # ── neighbors: machines in the same room go quiet together ────────────────────
 
 @app.get("/nearby")
 def get_nearby():
-    return {"neighbors": _neighbors.all(), "holding_now": _remote_holds.holders()}
+    return {"neighbors": _neighbors.all(), "holding_now": _remote_holds.holders(), "apps_on_mic": _apps_talking}
 
 
 @app.post("/nearby/{env}")
@@ -2028,9 +2034,11 @@ def remove_nearby(env: str):
 
 
 def _publish_remote_hold(held: bool) -> None:
-    """Every widget pauses (or resumes) the clip it is playing — a neighbor's mic opened."""
+    """Every widget pauses (or resumes) the clip it is playing — a neighbor's mic,
+    or another app's here (Claude's or Codex's voice mode, a call), opened."""
+    held = _remote_holds.held() or bool(_apps_talking)
     _vortexia_publish(SPEAK_TOPIC, {"id": f"speak-hold-{int(time.time() * 1000)}", "from": "queue", "source": "system",
-                                    "kind": "speak-hold", "held": held, "holders": _remote_holds.holders(),
+                                    "kind": "speak-hold", "held": held, "holders": _remote_holds.holders() + _apps_talking,
                                     "ts": int(time.time() * 1000)})
 
 
@@ -2073,6 +2081,36 @@ def _watch_env_signals() -> None:
 
 
 threading.Thread(target=_watch_env_signals, daemon=True).start()
+
+
+MICWATCH_POLL_S = 0.3
+MICWATCH_RENEW_S = 10.0
+
+
+def _watch_mic_apps() -> None:
+    """Another app on the mic (Claude Code's /voice, Codex's /voice, a call) is
+    the user talking: hold the queue, pause the clip in flight, tell neighbors."""
+    global _apps_talking
+    last_renew = 0.0
+    while True:
+        time.sleep(MICWATCH_POLL_S)
+        apps = micwatch.talking_apps()
+        changed = apps != _apps_talking
+        was = bool(_apps_talking)
+        _apps_talking = apps
+        if changed:
+            logger.info(f"[micwatch] on the mic: {', '.join(apps) or 'nobody'}")
+        if bool(apps) != was:
+            _publish_remote_hold(bool(apps))
+            _signal_neighbors(bool(apps) or time.monotonic() < _mic_hold_until)
+            last_renew = time.monotonic()
+        elif apps and time.monotonic() - last_renew > MICWATCH_RENEW_S:
+            _signal_neighbors(True)
+            last_renew = time.monotonic()
+
+
+if _sys.platform in ("darwin", "win32"):
+    threading.Thread(target=_watch_mic_apps, daemon=True).start()
 
 
 @app.get("/queue")
