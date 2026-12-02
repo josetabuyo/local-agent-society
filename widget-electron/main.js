@@ -1050,7 +1050,7 @@ function reloadWidgets(name = null) {
     win.webContents.once('did-finish-load', () => {
       if (win.isDestroyed()) return;
       if (occlusionExpandedWindows.has(win)) win.webContents.send('window:occlusion-state', true);
-      if (recordingWindows.size > 0) win.webContents.send('mic:held', true);
+      if (micGateHeld()) win.webContents.send('mic:held', true);
     });
     win.webContents.reload();
     done += 1;
@@ -2212,6 +2212,11 @@ ipcMain.handle('agent:session-log', async (_event, logPath) => {
 const MIC_HOLD_RENEW_MS = 10000;
 const recordingWindows = new Set();
 let micHoldRenewTimer = null;
+let remoteMicHeld = false; // a neighbor machine records (speak-hold from the backend)
+
+function micGateHeld() {
+  return recordingWindows.size > 0 || remoteMicHeld;
+}
 
 function setMicRecording(name, recording) {
   const wasHeld = recordingWindows.size > 0;
@@ -2221,7 +2226,7 @@ function setMicRecording(name, recording) {
   if (held === wasHeld) return;
   log.info('mic', `${held ? 'held' : 'released'} — LAS voices ${held ? 'wait' : 'resume'} (${name})`);
   for (const win of windows.values()) {
-    if (!win.isDestroyed()) win.webContents.send('mic:held', held);
+    if (!win.isDestroyed()) win.webContents.send('mic:held', micGateHeld());
   }
   clearInterval(micHoldRenewTimer);
   micHoldRenewTimer = held ? setInterval(() => postBackend('/queue/hold', 'mic hold renewal', { holding: true }), MIC_HOLD_RENEW_MS) : null;
@@ -2699,6 +2704,12 @@ async function connectVortexia(name, win) {
     if (envelope && envelope.kind === 'speak' && envelope.to !== name) return;
     // `las mute` / the tray's "Mute all agents": every widget stops its clip now.
     if (envelope && envelope.kind === 'speak-stop') { win.webContents.send('speech:stop'); return; }
+    // A neighbor machine's mic opened/closed (backend/neighbors.py): pause or resume here too.
+    if (envelope && envelope.kind === 'speak-hold') {
+      remoteMicHeld = Boolean(envelope.held);
+      win.webContents.send('mic:held', micGateHeld());
+      return;
+    }
     win.webContents.send('vortexia:message', envelope, topic);
     maybeBubble(name, win, envelope);
   });

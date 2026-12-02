@@ -1123,6 +1123,30 @@ function micReleased() {
   return micHeld ? new Promise((resolve) => micReleaseWaiters.push(resolve)) : Promise.resolve();
 }
 
+// Listen before speaking (renderer/vad.js): while the mic hears someone
+// talking, this clip waits — and the whole queue with it, on this machine and
+// its neighbors, through the same gate a dictation uses. Re-checked every
+// second; after QUIET_ROOM_MAX_MS it plays anyway (a TV, a meeting next door).
+const QUIET_ROOM_MAX_MS = 120000;
+
+async function quietRoom() {
+  if (!window.LasVad || prefs.listen_before_speaking === false) return;
+  if (!(await window.LasVad.listen())) return;
+  const gate = `${agentName}:listening`;
+  window.las.log('info', 'vad', 'someone is talking — holding the voice until the room is quiet');
+  await window.las.setMicRecording(gate, true);
+  const deadline = Date.now() + QUIET_ROOM_MAX_MS;
+  try {
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 1000));
+      if (!(await window.LasVad.listen())) return;
+    }
+    window.las.log('warn', 'vad', 'still hearing voices after 2 min — speaking anyway');
+  } finally {
+    await window.las.setMicRecording(gate, false);
+  }
+}
+
 window.las.onMicHeld((held) => {
   micHeld = held;
   if (held) {
@@ -1179,6 +1203,7 @@ async function speak(text, envelope) {
   const url = URL.createObjectURL(new Blob([result.wav], { type: 'audio/wav' }));
   const audioEl = new Audio(url);
   await micReleased(); // never take the speaker while someone is dictating
+  await quietRoom(); // …nor while someone in the room is talking
   if (!(await mayPlay(envelope, await audioDurationMs(audioEl)))) {
     // Refused: its turn is over. Not played, not acked again — the backend
     // already moved on and logged the refusal.

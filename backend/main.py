@@ -26,6 +26,7 @@ from datetime import datetime
 import sys as _sys
 _sys.path.insert(0, str(Path(__file__).parent))  # backend/ — for `import vortexia_client` regardless of how main.py itself was imported
 import vortexia_client as vx
+import neighbors as nb
 from logging_config import logger
 from cli.agent_config import (MAIN_SCREEN_KEY, on_main_screen, ARCHIVE_KEY, archive_of, archive_entry_id, archive_move, SECURITY_KEY, SECURITY_MODES, security_mode_of, FRIENDS_KEY, friends_of, with_friend, MAP_KEY, MAP_TYPES, map_element_id, map_elements_of, with_map_element, KIND_COMMAND, KIND_TITLE_REQUEST, TARGET_ALL, TARGET_DEFAULT, BrokenAgentConfig, accepts_only_commands,
                               descriptor_for, merge_config_patch, read_agent_config, sessions_config, title_request_text,
@@ -235,10 +236,13 @@ _speak_acks: dict[str, dict] = {}   # speak id → {"started", "playing", "done"
 # in its widget and waits, nothing is dropped.
 MIC_HOLD_TTL_S = 30.0
 _mic_hold_until = 0.0   # time.monotonic() deadline; 0 = not held
+_neighbors = nb.NeighborList(DATA_DIR / "nearby.json", load_json, save_json)
+_remote_holds = nb.RemoteHolds(MIC_HOLD_TTL_S)
 
 
 def _mic_held() -> bool:
-    return time.monotonic() < _mic_hold_until
+    """This machine's mic is open — or a neighbor's (see backend/neighbors.py)."""
+    return time.monotonic() < _mic_hold_until or _remote_holds.held()
 
 
 def _wait_unless_held(event: threading.Event, timeout: float, step: float = 0.25) -> bool:
@@ -1997,7 +2001,78 @@ def hold_queue(req: QueueHoldRequest):
     every few seconds), `false` when the last one stops. See MIC_HOLD_TTL_S."""
     global _mic_hold_until
     _mic_hold_until = time.monotonic() + MIC_HOLD_TTL_S if req.holding else 0.0
+    # Neighbors go quiet too; each renewal here renews theirs.
+    for env in _neighbors.all():
+        _vortexia_publish(nb.SEND_TOPIC, {"to": env, "signal": nb.mic_hold_signal(req.holding)})
     return {"ok": True, "held": _mic_held()}
+
+
+# ── neighbors: machines in the same room go quiet together ────────────────────
+
+@app.get("/nearby")
+def get_nearby():
+    return {"neighbors": _neighbors.all(), "holding_now": _remote_holds.holders()}
+
+
+@app.post("/nearby/{env}")
+def add_nearby(env: str):
+    if not nb.valid_env(env):
+        raise HTTPException(status_code=422, detail=f"not a machine name: {env!r}")
+    return {"neighbors": _neighbors.add(env)}
+
+
+@app.delete("/nearby/{env}")
+def remove_nearby(env: str):
+    _remote_holds.record(env, False)
+    return {"neighbors": _neighbors.remove(env)}
+
+
+def _publish_remote_hold(held: bool) -> None:
+    """Every widget pauses (or resumes) the clip it is playing — a neighbor's mic opened."""
+    _vortexia_publish(SPEAK_TOPIC, {"id": f"speak-hold-{int(time.time() * 1000)}", "from": "queue", "source": "system",
+                                    "kind": "speak-hold", "held": held, "holders": _remote_holds.holders(),
+                                    "ts": int(time.time() * 1000)})
+
+
+def _on_env_signal(payload: bytes) -> None:
+    try:
+        parsed = nb.parse_recv(json.loads(payload), _neighbors.all())
+    except (ValueError, TypeError):
+        return
+    if not parsed:
+        return
+    env, holding = parsed
+    was = _remote_holds.held()
+    _remote_holds.record(env, holding)
+    if _remote_holds.held() != was:
+        logger.info(f"[nearby] {env} mic {'open' if holding else 'closed'} — voices here {'wait' if holding else 'resume'}")
+        _publish_remote_hold(_remote_holds.held())
+
+
+def _watch_env_signals() -> None:
+    """Listen for neighbors' signals; notice a hold that lapsed with no release."""
+    try:
+        import paho.mqtt.client as mqtt
+        client = mqtt.Client(client_id=f"las-nearby-{uuid.uuid4().hex[:8]}", clean_session=True, protocol=mqtt.MQTTv311)
+        client.on_connect = lambda c, *_a: c.subscribe(nb.RECV_TOPIC, qos=0)
+        client.on_message = lambda _c, _u, msg: _on_env_signal(msg.payload)
+        client.reconnect_delay_set(min_delay=1, max_delay=30)
+        client.connect_async("localhost", _vortexia_mqtt_port(), keepalive=30)
+        client.loop_start()
+    except Exception as exc:
+        logger.warning(f"[nearby] could not watch {nb.RECV_TOPIC}: {exc}")
+        return
+    was = False
+    while True:
+        time.sleep(1.0)
+        now = _remote_holds.held()
+        if was and not now:
+            logger.info("[nearby] a neighbor's mic hold lapsed — voices here resume")
+            _publish_remote_hold(False)
+        was = now
+
+
+threading.Thread(target=_watch_env_signals, daemon=True).start()
 
 
 @app.get("/queue")

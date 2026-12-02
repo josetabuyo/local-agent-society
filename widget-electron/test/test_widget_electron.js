@@ -1866,7 +1866,7 @@ test('recording a dictation raises the app-wide mic gate, stopping lowers it', (
   assert.match(setState, /\(next === 'listening'\) !== \(micState === 'listening'\)/, 'only on a listening transition, not on every state change');
   const main = readSrc('main.js');
   const gate = extractFunctionBody(main, 'function setMicRecording(name, recording)');
-  assert.match(gate, /webContents\.send\('mic:held', held\)/, 'every window hears it, not just the recording one');
+  assert.match(gate, /webContents\.send\('mic:held', micGateHeld\(\)\)/, 'every window hears it, not just the recording one');
   assert.match(gate, /postBackend\('\/queue\/hold'/, 'the backend queue is held too');
   assert.match(gate, /setInterval\(/, 'the hold is renewed — the backend lets an unrenewed one lapse');
   const closed = main.slice(main.indexOf("win.on('closed', () => {"));

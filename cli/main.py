@@ -15,6 +15,7 @@ from cli.commands.map import map_group
 from cli.commands.hook import hook
 from cli.commands.pair import pair
 from cli.commands.mute import mute_cmd, unmute_cmd
+from cli.commands.nearby import nearby
 from cli.commands.bridge import attach_cmd, bridge, claude_cmd, claude_relay_cmd, codex_cmd, shell_cmd, voice_turn_cmd
 
 
@@ -88,6 +89,7 @@ cli.add_command(hook)
 cli.add_command(pair)
 cli.add_command(mute_cmd, name="mute")
 cli.add_command(unmute_cmd, name="unmute")
+cli.add_command(nearby)
 cli.add_command(claude_cmd, name="claude")
 cli.add_command(claude_relay_cmd, name="claudeRelay")
 cli.add_command(codex_cmd, name="codex")
