@@ -28,6 +28,7 @@ _sys.path.insert(0, str(Path(__file__).parent))  # backend/ — for `import vort
 import vortexia_client as vx
 import neighbors as nb
 import micwatch
+import speech_digest as digest
 from logging_config import logger
 from cli.agent_config import (MAIN_SCREEN_KEY, on_main_screen, ARCHIVE_KEY, archive_of, archive_entry_id, archive_move, SECURITY_KEY, SECURITY_MODES, security_mode_of, FRIENDS_KEY, friends_of, with_friend, MAP_KEY, MAP_TYPES, map_element_id, map_elements_of, with_map_element, KIND_COMMAND, KIND_TITLE_REQUEST, TARGET_ALL, TARGET_DEFAULT, BrokenAgentConfig, accepts_only_commands,
                               descriptor_for, merge_config_patch, read_agent_config, sessions_config, title_request_text,
@@ -1977,7 +1978,7 @@ def claim_port(req: PortClaimRequest):
 def enqueue_speak(req: SpeakRequest):
     with _queue_lock:
         queue = load_json(QUEUE_FILE, [])
-        queue.append({"text": req.text, "name": req.name})
+        queue.append({"text": req.text, "name": req.name, "ts": time.time()})
         save_json(QUEUE_FILE, queue)
         length = len(queue)
     return {"ok": True, "queue_length": length}
@@ -2111,6 +2112,82 @@ def _watch_mic_apps() -> None:
 
 if _sys.platform in ("darwin", "win32"):
     threading.Thread(target=_watch_mic_apps, daemon=True).start()
+
+
+# ── backlog digest: a pile of one agent's clips becomes one (backend/speech_digest.py) ──
+
+SPEECH_SETTINGS_FILE = DATA_DIR / "speech_settings.json"
+DIGEST_POLL_S = 2.0
+
+
+def _speech_settings() -> dict:
+    return digest.clean_settings(load_json(SPEECH_SETTINGS_FILE, {}))
+
+
+def _take_due_backlogs() -> dict[str, list[str]]:
+    """Take every backlog that is due off the queue: {agent: its texts, oldest first}."""
+    settings = _speech_settings()
+    with _muted_lock:
+        muted = set(load_json(MUTED_FILE, []))
+    now = time.time()
+    with _queue_lock:
+        queue = load_json(QUEUE_FILE, [])
+        stamped = False
+        for item in queue:
+            if not isinstance(item.get("ts"), (int, float)):   # queued before this version: its wait starts now
+                item["ts"] = now
+                stamped = True
+        due = digest.due(queue, now, settings["summarize_after"], settings["summarize_wait_s"], skip=muted)
+        if not due:
+            if stamped:
+                save_json(QUEUE_FILE, queue)
+            return {}
+        taken = {i for idx in due.values() for i in idx}
+        save_json(QUEUE_FILE, [item for i, item in enumerate(queue) if i not in taken])
+    return {name: [queue[i].get("text", "") for i in idx] for name, idx in due.items()}
+
+
+def _digest_backlogs_once() -> None:
+    if _all_muted():
+        return   # nothing plays anyway; the drainer drops it
+    wait_s = _speech_settings()["summarize_wait_s"]
+    for name, texts in _take_due_backlogs().items():
+        logger.info(f"[digest] {name}: {len(texts)} clips waited > {wait_s}s — taken off the queue, asking for one summary")
+        try:
+            _route_send(to=name, scope=None, message=digest.request_text(name, texts, wait_s),
+                        source="system", sender="speech-queue")
+        except Exception as exc:
+            logger.warning(f"[digest] {name}: could not ask for a summary: {exc}")
+
+
+def _watch_backlogs() -> None:
+    while True:
+        time.sleep(DIGEST_POLL_S)
+        try:
+            _digest_backlogs_once()
+        except Exception as exc:
+            logger.warning(f"[digest] check failed: {exc}")
+
+
+threading.Thread(target=_watch_backlogs, daemon=True).start()
+
+
+class SpeechSettings(BaseModel):
+    summarize_after: int | None = None
+    summarize_wait_s: int | None = None
+
+
+@app.get("/queue/settings")
+def get_speech_settings():
+    return {**_speech_settings(), "defaults": digest.DEFAULTS, "limits": digest.LIMITS}
+
+
+@app.put("/queue/settings")
+def put_speech_settings(body: SpeechSettings):
+    merged = {**_speech_settings(), **body.model_dump(exclude_none=True)}
+    clean = digest.clean_settings(merged)
+    save_json(SPEECH_SETTINGS_FILE, clean)
+    return {**clean, "defaults": digest.DEFAULTS, "limits": digest.LIMITS}
 
 
 @app.get("/queue")

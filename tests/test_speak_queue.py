@@ -46,6 +46,7 @@ def app_module(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "MUTE_ALL_FILE", tmp_path / "mute_all.json")
     monkeypatch.setattr(main, "_neighbors", main.nb.NeighborList(tmp_path / "nearby.json", main.load_json, main.save_json))
     monkeypatch.setattr(main, "_apps_talking", [])
+    monkeypatch.setattr(main, "SPEECH_SETTINGS_FILE", tmp_path / "speech_settings.json")
     # Short grace / no inter-clip gap so the "nobody claimed it" valve and the
     # happy path both run in well under a second.
     monkeypatch.setattr(main, "SPEAK_PICKUP_GRACE_S", 0.2)
@@ -335,3 +336,50 @@ def test_an_unrenewed_hold_lapses_so_a_crashed_widget_cannot_silence_everyone(ap
     assert app_module._mic_held()
     time.sleep(0.2)
     assert not app_module._mic_held()
+
+
+# ── backlog digest ────────────────────────────────────────────────────────────
+
+def test_a_backlog_that_waited_is_replaced_by_a_request_for_one_summary(app_module, monkeypatch):
+    main = app_module
+    old = time.time() - 60
+    main.save_json(main.QUEUE_FILE, [
+        {"text": "lo encendí", "name": "A", "ts": old},
+        {"text": "hola", "name": "B", "ts": old},
+        {"text": "lo apagué", "name": "A", "ts": old + 1},
+        {"text": "lo encendí otra vez", "name": "A", "ts": old + 2},
+    ])
+    sent = []
+    monkeypatch.setattr(main, "_route_send", lambda **kw: sent.append(kw) or {"injected": True, "relayed": False})
+    main._digest_backlogs_once()
+    assert [i["name"] for i in main.load_json(main.QUEUE_FILE, [])] == ["B"]
+    assert len(sent) == 1 and sent[0]["to"] == "A"
+    msg = sent[0]["message"]
+    assert "1. lo encendí\n2. lo apagué\n3. lo encendí otra vez" in msg
+    assert "las speak" in msg and "--name A" in msg
+
+
+def test_a_fresh_backlog_waits_and_the_threshold_is_configurable(app_module, monkeypatch):
+    main = app_module
+    now = time.time()
+    main.save_json(main.QUEUE_FILE, [{"text": str(i), "name": "A", "ts": now} for i in range(5)])
+    sent = []
+    monkeypatch.setattr(main, "_route_send", lambda **kw: sent.append(kw))
+    main._digest_backlogs_once()
+    assert not sent and len(main.load_json(main.QUEUE_FILE, [])) == 5
+    main.save_json(main.SPEECH_SETTINGS_FILE, {"summarize_after": 0})
+    main.save_json(main.QUEUE_FILE, [{"text": str(i), "name": "A", "ts": now - 100} for i in range(5)])
+    main._digest_backlogs_once()
+    assert not sent, "0 turns the digest off"
+    main.save_json(main.SPEECH_SETTINGS_FILE, {"summarize_after": 6})
+    main._digest_backlogs_once()
+    assert not sent, "5 clips < 6"
+
+
+def test_queue_settings_endpoint_clamps(app_module):
+    main = app_module
+    c = TestClient(main.app)
+    assert c.get("/queue/settings").json()["summarize_after"] == 3
+    r = c.put("/queue/settings", json={"summarize_after": 1, "summarize_wait_s": 99999}).json()
+    assert r["summarize_after"] == 2 and r["summarize_wait_s"] == 3600
+    assert c.put("/queue/settings", json={"summarize_wait_s": 45}).json() == {**r, "summarize_wait_s": 45}

@@ -2020,6 +2020,25 @@ ipcMain.handle('map:open', (_event, name) => openMapWindow(name));
 
 // ── the global panel (`las map global`): every agent of the Mac, the society's
 // archive and the settings shared by every widget — one window, no agent behind it.
+// The speech queue's backlog digest (backend/speech_digest.py), set from the global ⚙.
+ipcMain.handle('speech-settings:get', async () => {
+  try {
+    const res = await fetch(`${REGISTRY_URL}/queue/settings`);
+    return res.ok ? res.json() : null;
+  } catch {
+    return null;
+  }
+});
+ipcMain.handle('speech-settings:set', async (_event, patch) => {
+  try {
+    const res = await fetch(`${REGISTRY_URL}/queue/settings`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch || {}),
+    });
+    return res.ok ? res.json() : null;
+  } catch {
+    return null;
+  }
+});
 ipcMain.handle('mute-all:get', () => fetchMuteAll(REGISTRY_URL));
 ipcMain.handle('mute-all:set', async (_event, on) => {
   await setMuteAll(REGISTRY_URL, Boolean(on));

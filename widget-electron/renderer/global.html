@@ -42,6 +42,10 @@
           <input id="tileTickMs" type="number" min="100" max="10000" step="100" />
         </div>
         <div class="settings-row">
+          <label for="summarizeAfter" title="When one agent has this many voice messages waiting (30 s or more), they are dropped and the agent is asked for ONE spoken summary. 0 = off">Summarize after (clips)</label>
+          <input id="summarizeAfter" type="number" min="0" max="50" step="1" />
+        </div>
+        <div class="settings-row">
           <label for="updateCheck" id="updateChecked" title="Every widget asks once a minute; the backend fetches GitHub every 15 min">Updates</label>
           <button id="updateCheck" type="button">Check now</button>
         </div>

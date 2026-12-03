@@ -195,6 +195,13 @@
   tickEl.addEventListener('change', async () => applyTileSettings(await window.las.setTileSettings({ tickMs: tickEl.value })));
   window.las.onTileSettings(applyTileSettings);
 
+  // Backlog digest (backend/speech_digest.py): N+ clips of one agent waiting → one summary.
+  const summarizeEl = $('summarizeAfter');
+  const applySpeechSettings = (s) => { if (s && s.summarize_after != null) summarizeEl.value = String(s.summarize_after); };
+  window.las.getSpeechSettings().then(applySpeechSettings).catch(() => {});
+  summarizeEl.addEventListener('change', async () =>
+    applySpeechSettings(await window.las.setSpeechSettings({ summarize_after: Number(summarizeEl.value) })));
+
   const checkEl = $('updateCheck');
   const checkedEl = $('updateChecked');
   function applyUpdateStatus(status) {

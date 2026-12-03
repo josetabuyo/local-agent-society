@@ -2202,3 +2202,11 @@ test('mic: a dictation that starts off-Space brings a dictation bubble to the Sp
   assert.match(h, /bubbles\.showDictation\(spec\)/);
   assert.match(readSrc('renderer/bubble.html'), /state === 'listening'\) \{\s*document\.body\.classList\.add\('voice'\)/);
 });
+
+test('global ⚙: "Summarize after" reads and writes the backend queue settings', () => {
+  assert.match(readSrc('renderer/global.html'), /id="summarizeAfter"/);
+  assert.match(readSrc('renderer/global.js'), /setSpeechSettings\(\{ summarize_after: Number\(summarizeEl\.value\) \}\)/);
+  const main = readSrc('main.js');
+  assert.match(main, /ipcMain\.handle\('speech-settings:get'/);
+  assert.match(main, /\/queue\/settings`, \{\s*method: 'PUT'/);
+});
