@@ -247,7 +247,22 @@ function createBubbles({ sources, log, onAction }) {
     for (const b of [...bubbles]) close(b);
   }
 
-  return { show, handle, micStatus, closeAll, count: () => bubbles.length };
+  function hasDictation(agentName) {
+    return bubbles.some((b) => b.agentName === agentName && b.voice && !b.closing && !b.win.isDestroyed());
+  }
+
+  /** A bubble that is the face of a dictation already running (started elsewhere). */
+  function showDictation(spec) {
+    const b = show(spec);
+    b.voice = true;
+    b.pinned = true;
+    b.win.webContents.once('did-finish-load', () => {
+      if (!b.win.isDestroyed()) b.win.webContents.send('bubble:mic', 'listening', null);
+    });
+    return b;
+  }
+
+  return { show, showDictation, hasDictation, handle, micStatus, closeAll, count: () => bubbles.length };
 }
 
 module.exports = { createBubbles, stackPositions, BUBBLE_WIDTH, BUBBLE_TTL_MS, BUBBLE_MAX_PER_STACK };

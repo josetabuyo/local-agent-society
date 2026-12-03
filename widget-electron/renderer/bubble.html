@@ -229,6 +229,7 @@
         liveEl.textContent = (detail && detail.text) || '';
         liveEl.scrollTop = liveEl.scrollHeight;
       } else if (state === 'listening') {
+        document.body.classList.add('voice');
         setMic('listening');
         liveEl.textContent = '';
         micStart = Date.now();

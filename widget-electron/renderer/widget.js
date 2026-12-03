@@ -1627,6 +1627,7 @@ async function stopRecordingAndTranscribe() {
   micDestination = null;
 
   window.las.log('info', 'mic', 'stop clicked — flushing recorder');
+  micPing(false);
   const liveSt = stopLiveTranscription();
   if (liveSt && liveSt.inFlight) await liveSt.inFlight.catch(() => {});   // never two Whisper runs at once
   await new Promise((resolve) => {
@@ -1954,8 +1955,25 @@ async function sendDictation(destination, text) {
   return window.las.sendHuman(destination.to, text, destination.session ? { session: destination.session } : null);
 }
 
-async function startRecording(destination = null) {
+// A recording is never silent to start or to end: a rising "ping" just
+// before the mic opens and a falling one when it closes. A mic left open by
+// mistake (uy-mac, 2026-12-03: a stray start ran 38 min unseen) is heard the
+// moment it happens. The ping plays BEFORE getUserMedia so it isn't recorded.
+const MIC_PING_MS = 90;
+function micPing(rising) {
+  playBeep(rising ? 880 : 1320, MIC_PING_MS);
+  setTimeout(() => playBeep(rising ? 1320 : 880, MIC_PING_MS), MIC_PING_MS + 20);
+}
+
+let micStarting = false; // the ping is playing: a second start must not open a second mic
+
+async function startRecording(destination = null, source = 'unknown') {
+  if (micStarting || mediaRecorder) return;
+  micStarting = true;
   micDestination = destination;
+  micPing(true);
+  await new Promise((r) => setTimeout(r, 2 * MIC_PING_MS + 60));
+  micStarting = false;
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -1972,7 +1990,7 @@ async function startRecording(destination = null) {
   });
   mediaRecorder.start();
   setMicState('listening');
-  window.las.log('info', 'mic', 'recording started');
+  window.las.log('info', 'mic', `recording started (by ${source})`);
   try {
     startLiveTranscription(stream);
   } catch (err) {
@@ -1998,7 +2016,7 @@ micEl.addEventListener('click', (e) => {
     if (micState === 'listening') {
       stopRecordingAndTranscribe();
     } else if (micState === 'idle') {
-      startRecording();
+      startRecording(null, 'mic button click');
     }
     // clicks while 'transcribing' are ignored — nothing meaningful to toggle
   }, 220);
@@ -2021,7 +2039,7 @@ window.las.onMicRequest((command) => {
       stopRecordingAndTranscribe();
     }
   } else if (micState === 'idle') {
-    startRecording();
+    startRecording(null, 'speech bubble 🎤');
   } else {
     reportMic('failed', { error: `mic busy (${micState})` });
   }
@@ -2439,7 +2457,7 @@ function societyMic(item) {
   const destination = item.kind === 'friend'
     ? { to: item.agent, label: item.agent }
     : { to: agentName, session: item.sid, label: `${item.runtime} session` };
-  startRecording(destination);
+  startRecording(destination, `${item.kind} mic`);
 }
 
 // The map window (map.js) has the same 🎤 / ⌨ on its tiles; this widget runs them.

@@ -1713,8 +1713,14 @@ function bubbleOnSpeakAck(id, phase, reason, refused) {
 }
 
 function showBubble(name, text) {
+  const spec = bubbleSpec(name, text);
+  if (spec) bubbles.show(spec);
+}
+
+/** Where an agent's bubble goes (side of the screen, display) — null when it can't show. */
+function bubbleSpec(name, text) {
   const win = windows.get(name);
-  if (!bubbles || !win || win.isDestroyed()) return;
+  if (!bubbles || !win || win.isDestroyed()) return null;
   const prefs = getPrefs(name);
   const bounds = collapsedBounds.get(win) || win.getBounds();
   const display = screen.getDisplayMatching(bounds);
@@ -1724,16 +1730,20 @@ function showBubble(name, text) {
   // toward the widget's Space, left or right.
   const nearSide = () => (bounds.x + bounds.width / 2 < display.workArea.x + display.workArea.width / 2 ? 'left' : 'right');
   let side;
+  let offSpace;
   const order = spaces.getSpaceOrderForWindow(win);
   if (order) {
-    side = order.index === order.currentIndex ? nearSide() : order.index < order.currentIndex ? 'left' : 'right';
+    offSpace = order.index !== order.currentIndex;
+    side = !offSpace ? nearSide() : order.index < order.currentIndex ? 'left' : 'right';
   } else {
     // No order (API gone, non-macOS): same Space if known, else the right edge.
     const space = spaces.getSpaceForWindow(win);
     const current = space != null ? spaces.getCurrentSpaceForWindow(win) : null;
-    side = space != null && current != null && space === current ? nearSide() : 'right';
+    const known = space != null && current != null;
+    offSpace = known ? space !== current : !win.isVisible() || win.isMinimized();
+    side = known && !offSpace ? nearSide() : 'right';
   }
-  bubbles.show({ agentName: name, text, color: prefs.color, opacity: prefs.opacity, side, display });
+  return { agentName: name, text, color: prefs.color, opacity: prefs.opacity, side, display, offSpace };
 }
 
 /** Bring an agent's widget to the user: macOS switches to its Space when
@@ -1781,8 +1791,22 @@ ipcMain.on('bubble:action', (event, kind, payload) => {
 });
 
 // A widget's dictation phases (renderer reportMic) → the bubble that asked.
+// A dictation must never run unseen: a widget recording on another Space
+// (started by a stray click, say) held every voice for 38 min on uy-mac,
+// 2026-12-03, transcribing whatever was said. So when one starts off-Space a
+// dictation bubble comes to the Space being looked at — elapsed time, live
+// text, stop-and-send, cancel — unless a bubble already shows it.
 ipcMain.on('mic:status', (_event, name, state, detail) => {
-  if (bubbles) bubbles.micStatus(name, state, detail);
+  if (!bubbles) return;
+  if (state === 'listening' && !bubbles.hasDictation(name)) {
+    const spec = bubbleSpec(name, `🎤 ${name} is recording a dictation`);
+    if (spec && spec.offSpace) {
+      log.info('bubble', `${name}: recording off-Space — dictation bubble shown`);
+      bubbles.showDictation(spec);
+      return;
+    }
+  }
+  bubbles.micStatus(name, state, detail);
 });
 
 // ── face buttons: this agent's voice + locale (for mic STT + TTS pickVoice) ─
@@ -2233,7 +2257,45 @@ function setMicRecording(name, recording) {
   postBackend('/queue/hold', `mic ${held ? 'hold' : 'release'}`, { holding: held });
 }
 
-ipcMain.handle('mic:recording', (_event, name, recording) => {
+// A gate belongs to the page that took it. When that page goes away — the
+// window closed, reloaded, reopened by `las widget`, or its renderer crashed —
+// its gates go with it: the page's own "release" will never come, and a gate
+// left behind renews the backend hold forever (uy-mac, 2026-12-03: the queue
+// sat held 37 min with 31 clips waiting).
+const micGateOwners = new Map(); // gate → webContents id
+const watchedGateOwners = new Set();
+
+function releaseGatesOf(wcId, why) {
+  for (const [gate, owner] of [...micGateOwners]) {
+    if (owner !== wcId) continue;
+    micGateOwners.delete(gate);
+    if (recordingWindows.has(gate)) {
+      log.warn('mic', `${gate}: its page ${why} while holding the mic — released`);
+      setMicRecording(gate, false);
+    }
+  }
+}
+
+function watchGateOwner(wc) {
+  if (watchedGateOwners.has(wc.id)) return;
+  watchedGateOwners.add(wc.id);
+  const id = wc.id;
+  wc.on('did-start-navigation', (details, _url, isInPlace, isMainFrame) => {
+    const main = details && details.isMainFrame !== undefined ? details.isMainFrame : isMainFrame;
+    const inPlace = details && details.isSameDocument !== undefined ? details.isSameDocument : isInPlace;
+    if (main && !inPlace) releaseGatesOf(id, 'reloaded');
+  });
+  wc.on('render-process-gone', () => releaseGatesOf(id, 'crashed'));
+  wc.once('destroyed', () => { watchedGateOwners.delete(id); releaseGatesOf(id, 'closed'); });
+}
+
+ipcMain.handle('mic:recording', (event, name, recording) => {
+  if (recording && event && event.sender) {
+    micGateOwners.set(name, event.sender.id);
+    watchGateOwner(event.sender);
+  } else {
+    micGateOwners.delete(name);
+  }
   setMicRecording(name, !!recording);
   return recordingWindows.size > 0;
 });

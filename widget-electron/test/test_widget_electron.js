@@ -1068,10 +1068,11 @@ test('bubbles: a speak envelope bubbles only when the agent is off the Space bei
   assert.match(body, /prefs\.speechBubbles === false\) return/, 'per-agent opt-out');
   assert.match(body, /seenSpeakIds/, 'a redelivered envelope never bubbles twice');
   assert.match(body, /pendingBubbles\.set\(envelope\.id/, 'an envelope is remembered, not shown: the bubble comes with the voice');
-  const show = extractFunctionBody(src, 'function showBubble(name, text) {');
+  const show = extractFunctionBody(src, 'function bubbleSpec(name, text) {');
   assert.match(show, /spaces\.getSpaceOrderForWindow\(win\)/);
   assert.doesNotMatch(show, /currentIndex\) return/, 'on the current Space a bubble shows too (next to the widget)');
-  assert.match(show, /order\.index === order\.currentIndex \? nearSide\(\)/);
+  assert.match(show, /offSpace = order\.index !== order\.currentIndex/);
+  assert.match(show, /!offSpace \? nearSide\(\)/);
   assert.match(show, /order\.index < order\.currentIndex \? 'left' : 'right'/);
 });
 
@@ -1109,7 +1110,7 @@ test('bubbles: the actions go to the agent — focus (Space switch), focus + mic
   assert.match(preload, /onMicRequest/);
   const renderer = readSrc('renderer', 'widget.js');
   assert.match(renderer, /onMicRequest\(\(command\) => \{/);
-  assert.match(renderer, /else if \(micState === 'idle'\) \{\s*startRecording\(\);/, 'a voice answer never interrupts a recording in flight');
+  assert.match(renderer, /else if \(micState === 'idle'\) \{\s*startRecording\(null, 'speech bubble 🎤'\);/, 'a voice answer never interrupts a recording in flight');
   assert.match(renderer, /command === 'cancel'[\s\S]*discardRecording = true/, 'cancel throws the audio away');
   assert.match(renderer, /if \(discardRecording\) \{[\s\S]*recordedChunks = \[\];[\s\S]*reportMic\('cancelled'\)/, 'a cancelled dictation transcribes and sends nothing');
   assert.match(renderer, /reportMic\('sent', \{ text: result\.text \}\)/, 'the bubble learns what was sent');
@@ -2172,4 +2173,32 @@ test('🔇 on a speech bubble stops that agent\'s current message, without mutin
   assert.match(main, /kind === 'hush'[\s\S]{0,300}webContents\.send\('speech:stop'\)/);
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8'), /onSpeechStop/);
   assert.match(fs.readFileSync(path.join(__dirname, '..', 'renderer', 'widget.js'), 'utf8'), /onSpeechStop\(\(\) => stopCurrentSpeech\(\)\)/);
+});
+
+test('mic: a recording pings before the mic opens and when it closes, and logs who started it', () => {
+  const r = readSrc('renderer/widget.js');
+  const start = extractFunctionBody(r, "async function startRecording(destination = null, source = 'unknown') {");
+  assert.ok(start.indexOf('micPing(true)') >= 0 && start.indexOf('micPing(true)') < start.indexOf('getUserMedia'), 'the ping plays before the mic opens (not recorded)');
+  assert.match(start, /if \(micStarting \|\| mediaRecorder\) return/, 'no second mic while the first is starting');
+  assert.match(start, /recording started \(by \$\{source\}\)/);
+  const stop = extractFunctionBody(r, 'async function stopRecordingAndTranscribe() {');
+  assert.match(stop, /micPing\(false\)/);
+});
+
+test('mic: a gate dies with the page that took it — closed, reloaded or crashed', () => {
+  const src = readSrc('main.js');
+  const h = extractFunctionBody(src, "ipcMain.handle('mic:recording', (event, name, recording) => {");
+  assert.match(h, /micGateOwners\.set\(name, event\.sender\.id\)/);
+  const w = extractFunctionBody(src, 'function watchGateOwner(wc) {');
+  for (const ev of ['did-start-navigation', 'render-process-gone', 'destroyed']) assert.ok(w.includes(`'${ev}'`), ev);
+  assert.match(extractFunctionBody(src, 'function releaseGatesOf(wcId, why) {'), /setMicRecording\(gate, false\)/);
+});
+
+test('mic: a dictation that starts off-Space brings a dictation bubble to the Space being looked at', () => {
+  const src = readSrc('main.js');
+  const h = extractFunctionBody(src, "ipcMain.on('mic:status', (_event, name, state, detail) => {");
+  assert.match(h, /state === 'listening' && !bubbles\.hasDictation\(name\)/);
+  assert.match(h, /spec\.offSpace/);
+  assert.match(h, /bubbles\.showDictation\(spec\)/);
+  assert.match(readSrc('renderer/bubble.html'), /state === 'listening'\) \{\s*document\.body\.classList\.add\('voice'\)/);
 });
