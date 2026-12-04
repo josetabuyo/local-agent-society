@@ -92,7 +92,7 @@ def test_codex_turn_without_speak_is_nudged_through_its_session(tmp_path, monkey
     spoken = []
     assert not th.codex_notify({**turn, "last-assistant-message": "Done: fixed it.\nMore."}, fetch=chat(), send=sent.append,
                                now=lambda: 1030.0, post=posted.append, speak_post=spoken.append)
-    assert spoken == [{"text": "Reporting: Done: fixed it. Alpha.", "name": "Alpha"}] and len(sent) == 1
+    assert spoken == [{"text": "Reporting: Done: fixed it. More. Alpha.", "name": "Alpha"}] and len(sent) == 1
 
 
 def test_installers_are_idempotent_and_keep_what_is_there(tmp_path):
@@ -156,3 +156,13 @@ def test_an_older_backend_without_the_pending_endpoint_falls_back_to_the_chat():
             raise OSError("404")
         return {"messages": []}
     assert th.spoke_since("Alpha", 1000, fetch) is False
+
+
+def test_the_report_is_the_opening_paragraph_up_to_the_length_hint():
+    msg = ("| a | b |\n|---|---|\n| 1 | 2 |\n\n```\ncode\n```\n"
+           "Arreglé el doble aviso. Ahora el hook mira la cola. Pasan los tests.\n\n## Detalle\n- uno")
+    assert th.opening(msg, 40) == "Arreglé el doble aviso", "a table and a code block are never spoken"
+    assert th.opening(msg, 280) == "Arreglé el doble aviso. Ahora el hook mira la cola. Pasan los tests"
+    assert th.opening("Uno. Dos.\n\nOtro párrafo.", 280) == "Uno. Dos", "only the first paragraph"
+    assert th.opening("# Solo un título", 40) == "Solo un título"
+    assert th.report_text("X", {"locale": "es-MX", "response_length_hint": 280}, "Hecho. Todo bien.") == "Reportando: Hecho. Todo bien. X."

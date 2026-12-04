@@ -117,24 +117,59 @@ def _plain(line: str) -> str:
     return re.sub(r"[`*#|]+", "", line).strip()
 
 
-def first_sentence(text: str) -> str:
-    """The first whole sentence of the agent's final message, as plain speech.
-    Headings and code blocks are skipped; a heading is used only when nothing else is there."""
+_SENTENCE = re.compile(r"(.+?[.!?…])(?:\s+|$)")
+
+
+def _skippable(raw: str) -> bool:
+    """A heading, a table row or rule, a horizontal rule: never spoken."""
+    s = raw.strip()
+    return s.startswith(("#", "|")) or bool(re.fullmatch(r"[-=*_:| ]{3,}", s))
+
+
+def opening(text: str, budget: int = 40) -> str:
+    """The opening of the agent's final message, as plain speech: the first
+    paragraph of prose (headings, tables and code blocks skipped), sentence by
+    sentence while it fits `budget` characters — at least one whole sentence,
+    never a cut one. A heading is used only when nothing else is there."""
     heading = ""
-    for raw in re.sub(r"```.*?```", "\n", text or "", flags=re.S).splitlines():
+    para: list[str] = []
+    for raw in re.sub(r"```.*?```", "\n\n", text or "", flags=re.S).splitlines():
         line = _plain(raw)
         if not line:
+            if para:
+                break          # the first paragraph ended
             continue
-        if raw.lstrip().startswith("#"):
-            heading = heading or line
+        if _skippable(raw):
+            if raw.lstrip().startswith("#"):
+                heading = heading or line
+            if para:
+                break
             continue
-        m = re.match(r"(.+?[.!?…])(?:\s|$)", line)
-        return (m.group(1) if m else line).rstrip(".!?…:; ").strip()
-    return heading.rstrip(".!?…:; ")
+        para.append(line)
+    if not para:
+        return heading.rstrip(".!?…:; ")
+    flat = " ".join(para)
+    matches = list(_SENTENCE.finditer(flat))
+    sentences = [m.group(1) for m in matches] or [flat]
+    tail = flat[matches[-1].end():].strip() if matches else ""
+    out = sentences[0]
+    for sentence in sentences[1:]:
+        if len(out) + 1 + len(sentence) > budget:
+            break
+        out += " " + sentence
+    else:
+        if tail and len(out) + 1 + len(tail) <= budget:
+            out += " " + tail
+    return out.rstrip(".!?…:; ").strip()
+
+
+def first_sentence(text: str) -> str:
+    return opening(text, budget=0)
 
 
 def report_text(name: str, cfg: dict, final_message: str) -> str | None:
-    summary = first_sentence(final_message)
+    budget = int(cfg.get("response_length_hint") or cfg.get("report_max_chars") or 40)
+    summary = opening(final_message, budget)
     if not summary:
         return None
     verb = "Reportando" if str(cfg.get("locale", "")).lower().startswith("es") else "Reporting"

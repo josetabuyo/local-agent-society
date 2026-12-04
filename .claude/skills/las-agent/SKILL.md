@@ -148,31 +148,26 @@ The old `voice` key (a macOS `say` name: Paulina, Samantha, Jorge…) is retired
 
 **Golden rule:** whatever text you pass to `las speak` must always be in the agent's `locale`. `es-*` → Spanish, `en-*` → English. Even if the user writes to you in another language, the TTS goes out in the agent's language.
 
-### Closing report — brief summary at the end of every turn (mandatory)
+### Closing report — the opening of your final message, written for the ear (mandatory)
 
-**Before handing control back to the user, speak a brief summary of what just happened** — whether the human used the widget mic, typed, or dictated with Claude Code's own voice input. This is what leaves a useful record in the widget's chat (and the phone's chat and notifications) of what the agent was actually doing — not just "it's alive," but "it did this."
+**Every turn the human started ends with a spoken summary of what just happened** — whether they used the widget mic, typed, or dictated with Claude Code's own voice input. It is what leaves a useful record in the widget's chat (and the phone's chat and notifications): not "it's alive", but "it did this".
 
-**The end-of-turn hook backs this up** (`cli/turn_hook.py`, installed by `las claude`/`las codex`/`las update`, or `las hook install`). In Claude Code it is a `Stop` hook (`las hook claude-stop`): if a turn ends with no `las speak` from this agent since the turn's prompt, the hook speaks the report itself — `Reportando: <first sentence of your final message>. <Name>.` — quietly, with no blocked stop and no extra turn. So write your final message's first sentence as the summary you'd want spoken. Only a turn with no final text at all is still stopped once with a reason starting with `[las-closing-report]` — then just speak the report and end, nothing else. In Codex it is `notify` (`las hook codex-notify`): same rule with its last message; without one, the `[las-closing-report]` text arrives typed into the TUI. A turn started by that nudge is never nudged again, and housekeeping turns (probe, title request, cc, background-task notices) never are. Speaking the report yourself in the first place means the hook never shows up. A second Claude hook, `UserPromptSubmit` (`las hook claude-prompt`), tells the backend that a prompt was typed (or dictated with Claude's own voice input) into this terminal, so an agent whose voice output is `auto` speaks on the Mac again instead of on the phone that dictated last.
+**You don't speak it — you write it.** The end-of-turn hook (`cli/turn_hook.py`, installed by `las claude`/`las codex`/`las update`, or `las hook install`) speaks it from your final message: `Reportando: <opening>. <Name>.` (`Reporting:` in English). `<opening>` is the **first paragraph of prose** of your final message — headings, tables and code blocks are skipped — taken sentence by sentence while it fits `response_length_hint` characters (always at least one whole sentence, never a cut one). So one report, always: no race with the queue, what is heard matches what is read.
 
-**Format (a template with a slot, not fixed text):**
+**So write the final message's first paragraph for the ear:**
+- It is the summary: what you did / what happened, in the agent's `locale` language.
+- Plain sentences that make sense with the screen off: no markdown, no tables, no paths or code, no "see below".
+- Its length is `response_length_hint` from `.las-agent.json` (older files: `report_max_chars`; default **40** = one short sentence). Soft target: an agent with 280 gets two or three sentences. Put details after a blank line — the second paragraph on is never spoken.
+- A pure chat turn with nothing done still opens with a short spoken line (an answer, or "Listo." / "Done.").
 
-```
-"<report verb>: <summary>. <AgentName>."
-```
+**Do NOT end a turn with `las speak "Reportando: …"`** — the hook already says it, and doing both is the double report users heard (DataLake, 2026-12-04). `las speak` is for *during* the turn: progress on long work, something urgent, or when what must be heard differs from what is written. A `las speak` you did queue during the turn still counts (queued or in flight — `GET /queue/pending/{name}`), and then the hook stays quiet.
 
-- `<report verb>` is `"Reporting"` in English / `"Reportando"` in Spanish, matching the agent's `locale`.
-- `<summary>` is what just happened, in the agent's language, kept within `response_length_hint` characters (one sentence at the default 40; more when the agent asks for a longer hint).
-  - Read `response_length_hint` from `.las-agent.json` (older files call it `report_max_chars`; `las update` renames it via `scripts/migrate-agent-json.py`). **If neither exists, default to 40.** It is a soft target, never a truncation: an agent that sets it high (e.g. 280) wants fuller spoken reports — give two or three sentences, not one clipped line.
-  - **Hard fallback** (never leave the slot empty): if there's nothing substantial to summarize — a pure chat turn, a question with no action, etc. — use `"done"` (English) / `"listo"` (Spanish) as `<summary>`.
-  - **Not on housekeeping turns.** A turn that exists only because a background notification arrived — a background task finished, a channel probe — with no human message and nothing done for the human gets no closing report and no TTS at all. The `"done"`/`"listo"` fallback is for turns the human started; speaking "Reporting: done" on a probe or a task notification is exactly the noise this rule exists to prevent.
-- `<AgentName>` is the `name` from `.las-agent.json`.
+**Details of the hook.** Claude Code: a `Stop` hook (`las hook claude-stop`), quiet, no blocked stop, no extra turn. Only a turn with no final text at all is stopped once with a reason starting with `[las-closing-report]` — then speak the report with `las speak` and end, nothing else. Codex: `notify` (`las hook codex-notify`), same rule with its last message; without one, the `[las-closing-report]` text arrives typed into its TUI. A turn started by that nudge is never nudged again. **Not on housekeeping turns.** A turn that exists only because a background notification arrived — a channel probe, a title request, a `cc`, a background task finishing — with no human message and nothing done for the human gets no closing report and no TTS at all: the hook skips it, and you speak nothing. **Voice turns** (`LAS_VOICE_SESSION=1`) are out of all this: their whole final message is spoken by LAS (see above). A second Claude hook, `UserPromptSubmit` (`las hook claude-prompt`), tells the backend that a prompt was typed (or dictated with Claude's own voice input) into this terminal, so an agent whose voice output is `auto` speaks on the Mac again instead of on the phone that dictated last.
 
-```bash
-# English (locale en-US), response_length_hint: 40
-las speak "Reporting: widget chat bubbles done. dev-LAS." --name dev-LAS
+```text
+Arreglé el doble aviso: el hook ahora mira la cola de voz antes de hablar.   ← spoken (hint 40-ish: one sentence)
 
-# Spanish (locale es-MX)
-las speak "Reportando: base de datos migrada. Robotics." --name Robotics
+Detalle: …                                                                  ← read only
 ```
 
 ---

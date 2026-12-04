@@ -96,3 +96,10 @@ def test_skill_teaches_the_society_map_and_the_recipient_note():
     assert "las agent sessions --all" in SKILL
     assert "--refresh" in SKILL
     assert "Answering as the recipient" in SKILL
+
+
+def test_closing_report_is_written_not_spoken_by_the_agent():
+    report = _section("### Closing report")
+    assert "You don't speak it — you write it." in report
+    assert "first paragraph of prose" in report
+    assert 'Do NOT end a turn with `las speak "Reportando: …"`' in report
