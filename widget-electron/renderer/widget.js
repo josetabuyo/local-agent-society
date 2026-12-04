@@ -1404,6 +1404,7 @@ const MAX_RECORDING_MS = 5400000; // 90 min safety net if the user forgets to cl
 let mediaRecorder = null;
 let recordedChunks = [];
 let micState = 'idle'; // 'idle' | 'listening' | 'transcribing'
+let dictationDraft = null; // { prefix, destination } while the face mic dictates into the ⌨ box (see "dictating into the box")
 let discardRecording = false; // a bubble's cancel: stop, throw the audio away, send nothing
 let maxDurationTimer = null;
 let countdownTimers = [];
@@ -1413,6 +1414,7 @@ let countdownTimers = [];
 // listening / transcribing / sent {text} / failed {error} / cancelled / idle.
 function reportMic(state, detail) {
   window.las.micStatus(agentName, state, detail || null);
+  if (dictationDraft && state === 'partial') showDraftText(detail && detail.text);
 }
 
 function setMicState(next) {
@@ -1651,18 +1653,21 @@ async function stopRecordingAndTranscribe() {
     recorder.stop();
   });
   recorder.stream.getTracks().forEach((track) => track.stop());
+  const draft = dictationDraft;
   if (discardRecording) {
     discardRecording = false;
     recordedChunks = [];
     window.las.log('info', 'mic', 'cancelled — audio discarded, nothing sent');
     setMicState('idle');
     reportMic('cancelled');
+    endDictationDraft(draft, null);
     return;
   }
 
   if (!recordedChunks.length) {
     window.las.log('warn', 'mic', 'stop: no audio chunks recorded — nothing to transcribe');
     setMicState('idle');
+    endDictationDraft(draft, null, 'Nothing was recorded');
     return;
   }
 
@@ -1691,6 +1696,12 @@ async function stopRecordingAndTranscribe() {
       window.las.log('warn', 'mic', `transcription is non-speech only (${JSON.stringify(result.text.slice(0, 60))}) — nothing published`);
       warnBeep();
       reportMic('failed', { error: MIC_WARNINGS.nonspeech });
+      endDictationDraft(draft, null, MIC_WARNINGS.nonspeech);
+    } else if (result && result.ok && result.text && draft) {
+      // The face mic dictates INTO the ⌨ box: the words stay there to be
+      // read and corrected, and Enter sends them (sendKeyboardText).
+      window.las.log('info', 'mic', `dictation left in the ⌨ box for review (${result.text.length} chars)`);
+      endDictationDraft(draft, result.text);
     } else if (result && result.ok && result.text) {
       // Publish via vortexia — NOT a direct live write into the linked
       // terminal. An earlier pass here did the opposite (writeToTty first,
@@ -1720,14 +1731,17 @@ async function stopRecordingAndTranscribe() {
     } else if (result && !result.ok) {
       window.las.log('error', 'mic', `transcription failed: ${result.error}`);
       reportMic('failed', { error: `transcription failed: ${result.error}` });
+      endDictationDraft(draft, null, `Transcription failed: ${result.error}`);
       console.warn('[widget] mic: transcription failed:', result.error);
     } else {
       window.las.log('warn', 'mic', 'transcription returned ok but empty text — nothing published');
       reportMic('failed', { error: 'nothing heard' });
+      endDictationDraft(draft, null, 'Nothing heard');
     }
   } catch (err) {
     window.las.log('error', 'mic', `transcription pipeline failed: ${err && err.stack ? err.stack : err}`);
     reportMic('failed', { error: String(err && err.message ? err.message : err) });
+    endDictationDraft(draft, null, String(err && err.message ? err.message : err));
     console.warn('[widget] mic: transcription pipeline failed:', err);
   } finally {
     setMicState('idle');
@@ -1979,10 +1993,12 @@ function micPing(rising) {
 
 let micStarting = false; // the ping is playing: a second start must not open a second mic
 
-async function startRecording(destination = null, source = 'unknown') {
+async function startRecording(destination = null, source = 'unknown', opts = null) {
   if (micStarting || mediaRecorder) return;
+  const draft = !!(opts && opts.draft);   // the face mic: dictate into the ⌨ box
   micStarting = true;
   micDestination = destination;
+  dictationDraft = null;
   micPing(true);
   await new Promise((r) => setTimeout(r, 2 * MIC_PING_MS + 60));
   micStarting = false;
@@ -2001,8 +2017,9 @@ async function startRecording(destination = null, source = 'unknown') {
     if (e.data && e.data.size) recordedChunks.push(e.data);
   });
   mediaRecorder.start();
+  if (draft) beginDictationDraft(destination);
   setMicState('listening');
-  window.las.log('info', 'mic', `recording started (by ${source})`);
+  window.las.log('info', 'mic', `recording started (by ${source}${draft ? ', into the ⌨ box' : ''})`);
   try {
     startLiveTranscription(stream);
   } catch (err) {
@@ -2028,7 +2045,7 @@ micEl.addEventListener('click', (e) => {
     if (micState === 'listening') {
       stopRecordingAndTranscribe();
     } else if (micState === 'idle') {
-      startRecording(null, 'mic button click');
+      startRecording(null, 'mic button click', { draft: true });
     }
     // clicks while 'transcribing' are ignored — nothing meaningful to toggle
   }, 220);
@@ -2129,9 +2146,57 @@ function insertIntoKeyboard(text) {
   fitKeyboardInput();
 }
 
+// -- dictating into the box ---------------------------------------------------
+// The face mic writes where you can see it (José, 2026-12-04: "en el widget es
+// un misterio mientras hablo si se está grabando o no"): it opens this box and
+// the live transcription fills it as you talk, after whatever draft was
+// already there. On stop, the final transcription (one pass over the whole
+// recording, better than the live preview) replaces the preview and the box
+// is editable again: correct it, Enter sends — nothing goes out by itself.
+// Enter while still recording stops the mic (the text then lands for review).
+
+function beginDictationDraft(destination) {
+  setKeyboardDestination(destination);
+  openKeyboard();
+  setKeyboardDestination(destination);   // opening the drawer resets the aim
+  dictationDraft = { prefix: keyboardInputEl.value.replace(/\s+$/, ''), destination };
+  keyboardInputEl.readOnly = true;
+  keyboardInputEl.title = '';
+  keyboardInputEl.classList.add('dictating');
+  keyboardInputEl.placeholder = 'Listening… speak — click 🎤 or Enter to stop';
+}
+
+function draftJoin(prefix, text) {
+  return [prefix, String(text || '').trim()].filter(Boolean).join(' ');
+}
+
+function showDraftText(text) {
+  if (!dictationDraft) return;
+  if (!keyboardOpen) openKeyboard();
+  keyboardInputEl.value = draftJoin(dictationDraft.prefix, text);
+  keyboardInputEl.scrollTop = keyboardInputEl.scrollHeight;
+  fitKeyboardInput();
+}
+
+/** The recording ended: final text (or nothing) into the box, editable, caret at the end. */
+function endDictationDraft(draft, text, error) {
+  if (!draft) return;
+  if (dictationDraft === draft) dictationDraft = null;
+  keyboardInputEl.readOnly = false;
+  keyboardInputEl.classList.remove('dictating');
+  setKeyboardDestination(draft.destination);
+  openKeyboard();
+  setKeyboardDestination(draft.destination);
+  keyboardInputEl.value = text ? draftJoin(draft.prefix, text) : draft.prefix;
+  keyboardInputEl.title = error ? `${error} — nothing was sent` : '';
+  if (error) keyboardInputEl.placeholder = `${error} — nothing was sent`;
+  keyboardInputEl.selectionStart = keyboardInputEl.selectionEnd = keyboardInputEl.value.length;
+  fitKeyboardInput();
+}
+
 async function sendKeyboardText() {
   const text = keyboardInputEl.value.trim();
-  if (!text || keyboardSending) return;
+  if (!text || keyboardSending || dictationDraft) return;
   keyboardSending = true;
   keyboardEl.classList.add('busy');
   try {
@@ -2169,6 +2234,10 @@ keyboardInputEl.addEventListener('keydown', (e) => {
   if (e.isComposing) return;
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
+    if (dictationDraft) {
+      if (micState === 'listening') stopRecordingAndTranscribe();
+      return;   // still transcribing: the final text lands, then Enter sends
+    }
     sendKeyboardText();
   } else if (e.key === 'Escape') {
     e.preventDefault();

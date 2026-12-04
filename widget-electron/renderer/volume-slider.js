@@ -9,8 +9,11 @@
  * Same gesture on a widget's 🔊 and a speech bubble's 🔊. A short click keeps
  * doing what the button did (mute / silence this message); a hold of HOLD_MS
  * opens the slider instead (and swallows that click). Still holding, sliding
- * left/right sets the volume; released, the slider stays until the pointer
- * leaves it for a moment.
+ * left/right sets the volume. Once a value is chosen it hides by itself after
+ * CHOSEN_MS — hovering does NOT keep it (2026-12-04: a widget window that
+ * isn't key on macOS may never get the pointerleave, and the slider stayed
+ * up forever); it also hides on leaving, on Escape, when the window loses
+ * focus, and after IDLE_MS untouched.
  *
  * attachVolumeHold(button, { get: () => Promise<number>, set: (v) => Promise<number>, onChange: (cb) => void })
  * — volume is 0..1. Pure helper volumeFromX for the node tests.
@@ -23,6 +26,7 @@
   const HOLD_MS = 450;
   const LINGER_MS = 1200;
   const IDLE_MS = 5000;
+  const CHOSEN_MS = 1500;   // a value was chosen: the slider goes away on its own
 
   /** Volume (0..1, 2 decimals) for a pointer at x over a track [left, left+width]. */
   function volumeFromX(x, left, width) {
@@ -67,6 +71,7 @@
     };
     const commit = async (v) => {
       show(v);
+      scheduleHide(CHOSEN_MS);
       try { show(await set(v)); } catch { /* backend/main gone: keep what's shown */ }
     };
     const scheduleHide = (ms) => {
@@ -121,11 +126,14 @@
 
     range.addEventListener('input', () => { pct.textContent = `${range.value}%`; scheduleHide(IDLE_MS); });
     range.addEventListener('change', () => commit(Number(range.value) / 100));
-    box.addEventListener('pointerenter', () => clearTimeout(hideTimer));
+    // Grabbing the thumb again keeps it up while dragging; nothing else does.
+    range.addEventListener('pointerdown', () => scheduleHide(IDLE_MS));
     box.addEventListener('pointerleave', () => scheduleHide(LINGER_MS));
+    document.addEventListener('mouseleave', () => { if (!box.hidden) scheduleHide(LINGER_MS); });
+    window.addEventListener('blur', () => { if (!dragging) box.hidden = true; });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') box.hidden = true; });
     if (onChange) onChange((v) => { if (!box.hidden) show(v); });
   }
 
-  return { HOLD_MS, volumeFromX, attachVolumeHold };
+  return { HOLD_MS, CHOSEN_MS, volumeFromX, attachVolumeHold };
 });

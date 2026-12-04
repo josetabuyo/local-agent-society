@@ -2177,10 +2177,10 @@ test('🔇 on a speech bubble stops that agent\'s current message, without mutin
 
 test('mic: a recording pings before the mic opens and when it closes, and logs who started it', () => {
   const r = readSrc('renderer/widget.js');
-  const start = extractFunctionBody(r, "async function startRecording(destination = null, source = 'unknown') {");
+  const start = extractFunctionBody(r, "async function startRecording(destination = null, source = 'unknown', opts = null) {");
   assert.ok(start.indexOf('micPing(true)') >= 0 && start.indexOf('micPing(true)') < start.indexOf('getUserMedia'), 'the ping plays before the mic opens (not recorded)');
   assert.match(start, /if \(micStarting \|\| mediaRecorder\) return/, 'no second mic while the first is starting');
-  assert.match(start, /recording started \(by \$\{source\}\)/);
+  assert.match(start, /recording started \(by \$\{source\}/);
   const stop = extractFunctionBody(r, 'async function stopRecordingAndTranscribe() {');
   assert.match(stop, /micPing\(false\)/);
 });
@@ -2229,4 +2229,24 @@ test('volume: holding 🔊 (widget and bubble) opens one LAS-wide volume slider;
   const main = readSrc('main.js');
   assert.match(main, /store\.set\('appVolume', clean\)/);
   assert.match(main, /bubbles\.broadcast\('app-volume', clean\)/);
+});
+
+test('face mic dictates into the ⌨ box: live words shown, final text left for review, Enter sends', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'renderer', 'widget.js'), 'utf8');
+  assert.match(src, /startRecording\(null, 'mic button click', \{ draft: true \}\)/, 'the face mic records into the box');
+  assert.match(src, /if \(draft\) beginDictationDraft\(destination\)/);
+  assert.match(src, /if \(dictationDraft && state === 'partial'\) showDraftText\(/, 'live partials fill the box');
+  assert.match(src, /result\.text && draft\)[\s\S]{0,300}endDictationDraft\(draft, result\.text\)/, 'final text lands in the box, not sent');
+  assert.match(src, /keyboardSending \|\| dictationDraft\) return;/, 'nothing is sent while still dictating');
+  assert.match(src, /if \(dictationDraft\) \{\s*if \(micState === 'listening'\) stopRecordingAndTranscribe\(\);/, 'Enter while recording stops the mic');
+  assert.match(src, /startRecording\(null, 'speech bubble 🎤'\)/, 'the bubble mic still sends directly');
+  // declared before reportMic can run (no TDZ on the first setMicState)
+  assert.ok(src.indexOf('let dictationDraft') < src.indexOf('function reportMic'));
+});
+
+test('volume slider hides by itself once a value is chosen, hover does not pin it', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'renderer', 'volume-slider.js'), 'utf8');
+  assert.match(src, /const commit = async \(v\) => \{\s*show\(v\);\s*scheduleHide\(CHOSEN_MS\);/);
+  assert.doesNotMatch(src, /pointerenter', \(\) => clearTimeout\(hideTimer\)/);
+  assert.match(src, /window\.addEventListener\('blur'/);
 });
