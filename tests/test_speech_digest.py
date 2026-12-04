@@ -26,11 +26,18 @@ def test_due_is_per_agent_and_skips_muted_and_off():
 
 def test_clean_settings_defaults_and_clamps():
     assert d.clean_settings(None) == d.DEFAULTS
-    assert d.clean_settings({"summarize_after": "5", "summarize_wait_s": 1}) == {"summarize_after": 5, "summarize_wait_s": 5}
+    assert d.clean_settings({"summarize_after": "5", "summarize_wait_s": -1}) == {"summarize_after": 5, "summarize_wait_s": 0}
     assert d.clean_settings({"summarize_after": -1})["summarize_after"] == 0
-    assert d.clean_settings({"summarize_after": "x"})["summarize_after"] == 3
+    assert d.clean_settings({"summarize_after": "x"})["summarize_after"] == 2
 
 
 def test_request_lists_the_clips_and_how_to_answer():
     text = d.request_text("Arca", ["on", "off"], 30)
     assert "1. on\n2. off" in text and '--name Arca' in text and "30 s" in text
+    assert "for more than" not in d.request_text("Arca", ["on", "off"], 0)
+
+
+def test_defaults_merge_as_soon_as_a_second_clip_arrives():
+    assert d.DEFAULTS == {"summarize_after": 2, "summarize_wait_s": 0}
+    assert d.due(q(("A", "hola", 5), ("A", "procesando", 5)), now=5, **{"after": 2, "wait_s": 0}) == {"A": [0, 1]}
+    assert d.due(q(("A", "hola", 5)), now=5, after=2, wait_s=0) == {}

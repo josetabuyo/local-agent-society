@@ -2020,6 +2020,24 @@ ipcMain.handle('map:open', (_event, name) => openMapWindow(name));
 
 // ── the global panel (`las map global`): every agent of the Mac, the society's
 // archive and the settings shared by every widget — one window, no agent behind it.
+// The volume of all of LAS (0..1) — every agent's voice and the mic pings —
+// apart from the system volume: press-and-hold 🔊 on a widget or a bubble
+// (renderer/volume-slider.js). Kept here, pushed to every widget and bubble.
+function getAppVolume() {
+  const v = Number(store.get('appVolume'));
+  return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1;
+}
+ipcMain.handle('app-volume:get', () => getAppVolume());
+ipcMain.handle('app-volume:set', (_event, v) => {
+  const clean = Math.max(0, Math.min(1, Number(v)));
+  if (!Number.isFinite(clean)) return getAppVolume();
+  store.set('appVolume', clean);
+  log.info('volume', `LAS volume → ${Math.round(clean * 100)}%`);
+  for (const win of windows.values()) if (!win.isDestroyed()) win.webContents.send('app-volume', clean);
+  if (bubbles) bubbles.broadcast('app-volume', clean);
+  return clean;
+});
+
 // The speech queue's backlog digest (backend/speech_digest.py), set from the global ⚙.
 ipcMain.handle('speech-settings:get', async () => {
   try {

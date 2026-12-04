@@ -240,6 +240,7 @@ MIC_HOLD_TTL_S = 30.0
 _mic_hold_until = 0.0   # time.monotonic() deadline; 0 = not held
 _neighbors = nb.NeighborList(DATA_DIR / "nearby.json", load_json, save_json)
 _remote_holds = nb.RemoteHolds(MIC_HOLD_TTL_S)
+_remote_speakers = nb.RemoteHolds(nb.SPEAKING_TTL_S)   # neighbors with an agent talking right now
 _apps_talking: list[str] = []   # other apps on the mic right now (backend/micwatch.py)
 
 
@@ -310,8 +311,8 @@ def _drain_one() -> bool:
     """Pop one speak request, publish it, and block until its widget reports
     playback over (or a safety valve fires). Returns False when the queue was
     empty — or the mic holds it — so the caller can sleep instead of spinning."""
-    if _mic_held():
-        return False
+    if _mic_held() or _remote_speakers.held():
+        return False   # the mic is open, or a neighbor's agent has the floor: one voice at a time
     msg = _pop_speak_request()
     if msg is None:
         return False
@@ -2018,7 +2019,8 @@ def _signal_neighbors(holding: bool) -> None:
 
 @app.get("/nearby")
 def get_nearby():
-    return {"neighbors": _neighbors.all(), "holding_now": _remote_holds.holders(), "apps_on_mic": _apps_talking}
+    return {"neighbors": _neighbors.all(), "holding_now": _remote_holds.holders(),
+            "speaking_now": _remote_speakers.holders(), "apps_on_mic": _apps_talking}
 
 
 @app.post("/nearby/{env}")
@@ -2031,6 +2033,7 @@ def add_nearby(env: str):
 @app.delete("/nearby/{env}")
 def remove_nearby(env: str):
     _remote_holds.record(env, False)
+    _remote_speakers.record(env, False)
     return {"neighbors": _neighbors.remove(env)}
 
 
@@ -2045,8 +2048,18 @@ def _publish_remote_hold(held: bool) -> None:
 
 def _on_env_signal(payload: bytes) -> None:
     try:
-        parsed = nb.parse_recv(json.loads(payload), _neighbors.all())
+        data = json.loads(payload)
+        neighbors = _neighbors.all()
+        speaking = nb.parse_speaking(data, neighbors)
+        parsed = nb.parse_recv(data, neighbors)
     except (ValueError, TypeError):
+        return
+    if speaking:
+        env, on = speaking
+        was = _remote_speakers.held()
+        _remote_speakers.record(env, on)
+        if _remote_speakers.held() != was:
+            logger.info(f"[nearby] {env} {'is speaking — voices here wait their turn' if on else 'finished speaking'}")
         return
     if not parsed:
         return
@@ -2082,6 +2095,23 @@ def _watch_env_signals() -> None:
 
 
 threading.Thread(target=_watch_env_signals, daemon=True).start()
+
+
+def _watch_own_speech() -> None:
+    """Tell neighbors while an agent here has the floor (a clip granted and
+    not done), renewed so a lost "off" or a dead machine lapses on its own."""
+    was, last = False, 0.0
+    while True:
+        time.sleep(0.25)
+        with _speak_acks_lock:
+            now_on = any(p["granted"] and not p["done"].is_set() for p in _speak_acks.values())
+        if now_on != was or (now_on and time.monotonic() - last > nb.SPEAKING_RENEW_S):
+            for env in _neighbors.all():
+                _vortexia_publish(nb.SEND_TOPIC, {"to": env, "signal": nb.speaking_signal(now_on)})
+            was, last = now_on, time.monotonic()
+
+
+threading.Thread(target=_watch_own_speech, daemon=True).start()
 
 
 MICWATCH_POLL_S = 0.3

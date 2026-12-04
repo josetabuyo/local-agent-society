@@ -1202,6 +1202,7 @@ async function speak(text, envelope) {
   }
   const url = URL.createObjectURL(new Blob([result.wav], { type: 'audio/wav' }));
   const audioEl = new Audio(url);
+  audioEl.volume = appVolume;
   await micReleased(); // never take the speaker while someone is dictating
   await quietRoom(); // …nor while someone in the room is talking
   if (!(await mayPlay(envelope, await audioDurationMs(audioEl)))) {
@@ -1369,6 +1370,17 @@ speakerEl.addEventListener('click', async () => {
   await persist({ mute: !prefs.mute });
 });
 
+// Held: the volume of all of LAS (renderer/volume-slider.js); a click still mutes this agent.
+let appVolume = 1;
+window.las.getAppVolume().then((v) => { appVolume = v; }).catch(() => {});
+window.las.onAppVolume((v) => {
+  appVolume = v;
+  if (currentSpeech) currentSpeech.audioEl.volume = v; // the clip playing follows the slider
+});
+if (window.LasVolume) {
+  window.LasVolume.attachVolumeHold(speakerEl, { get: window.las.getAppVolume, set: window.las.setAppVolume, onChange: window.las.onAppVolume });
+}
+
 // -- mic: dictation via local, offline Whisper transcription ----------------
 //
 // Chromium's built-in SpeechRecognition/webkitSpeechRecognition is a cloud
@@ -1476,7 +1488,7 @@ function playBeep(freq, durationMs) {
     gain.connect(ctx.destination);
     const now = ctx.currentTime;
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.25, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, 0.25 * appVolume), now + 0.01);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + durationMs / 1000);
     osc.start(now);
     osc.stop(now + durationMs / 1000 + 0.02);

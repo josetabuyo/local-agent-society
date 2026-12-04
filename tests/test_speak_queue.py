@@ -14,6 +14,7 @@ Regression for 2026-09-28: the drainer used to pop-and-publish as fast as it
 could, so N agents reporting in the same second produced N overlapping
 voices (four clips synthesized within 2s in session/widget.log).
 """
+import json
 import sys
 import threading
 import time
@@ -46,6 +47,7 @@ def app_module(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "MUTE_ALL_FILE", tmp_path / "mute_all.json")
     monkeypatch.setattr(main, "_neighbors", main.nb.NeighborList(tmp_path / "nearby.json", main.load_json, main.save_json))
     monkeypatch.setattr(main, "_apps_talking", [])
+    monkeypatch.setattr(main, "_remote_speakers", main.nb.RemoteHolds(main.nb.SPEAKING_TTL_S))
     monkeypatch.setattr(main, "SPEECH_SETTINGS_FILE", tmp_path / "speech_settings.json")
     # Short grace / no inter-clip gap so the "nobody claimed it" valve and the
     # happy path both run in well under a second.
@@ -365,6 +367,7 @@ def test_a_fresh_backlog_waits_and_the_threshold_is_configurable(app_module, mon
     main.save_json(main.QUEUE_FILE, [{"text": str(i), "name": "A", "ts": now} for i in range(5)])
     sent = []
     monkeypatch.setattr(main, "_route_send", lambda **kw: sent.append(kw))
+    main.save_json(main.SPEECH_SETTINGS_FILE, {"summarize_after": 3, "summarize_wait_s": 30})
     main._digest_backlogs_once()
     assert not sent and len(main.load_json(main.QUEUE_FILE, [])) == 5
     main.save_json(main.SPEECH_SETTINGS_FILE, {"summarize_after": 0})
@@ -379,7 +382,7 @@ def test_a_fresh_backlog_waits_and_the_threshold_is_configurable(app_module, mon
 def test_queue_settings_endpoint_clamps(app_module):
     main = app_module
     c = TestClient(main.app)
-    assert c.get("/queue/settings").json()["summarize_after"] == 3
+    assert c.get("/queue/settings").json()["summarize_after"] == 2
     r = c.put("/queue/settings", json={"summarize_after": 1, "summarize_wait_s": 99999}).json()
     assert r["summarize_after"] == 2 and r["summarize_wait_s"] == 3600
     assert c.put("/queue/settings", json={"summarize_wait_s": 45}).json() == {**r, "summarize_wait_s": 45}
@@ -396,3 +399,20 @@ def test_queue_pending_counts_an_agents_queued_speech_after_a_time(app_module):
     assert c.get("/queue/pending/A?after=150000").json()["count"] == 1
     assert c.get("/queue/pending/A").json()["count"] == 2
     assert c.get("/queue/pending/C").json()["count"] == 0
+
+
+def test_nothing_new_starts_while_a_neighbors_agent_is_speaking(app_module, client):
+    main = app_module
+    main._neighbors.add("uy-mac")
+    _enqueue(client, "A", "espero mi turno")
+    main._on_env_signal(json.dumps({"from": "uy-mac", "signal": {"type": "speaking", "on": True}}).encode())
+    assert main._drain_one() is False
+    assert len(main.load_json(main.QUEUE_FILE, [])) == 1, "still queued, not dropped"
+    main._on_env_signal(json.dumps({"from": "uy-mac", "signal": {"type": "speaking", "on": False}}).encode())
+    assert not main._remote_speakers.held()
+
+
+def test_a_stranger_cannot_take_the_floor(app_module):
+    main = app_module
+    main._on_env_signal(json.dumps({"from": "far-away", "signal": {"type": "speaking", "on": True}}).encode())
+    assert not main._remote_speakers.held()

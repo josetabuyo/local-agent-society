@@ -55,6 +55,24 @@
     return quiet < floorDb ? quiet : Math.min(quiet, floorDb + FLOOR_RISE_DB);
   }
 
+  // AirPods & co.: opening a Bluetooth headset's mic flips it from music
+  // quality (A2DP) to call mode (HFP) — the voice that plays next jumps in
+  // volume for a moment, then settles (José, 2026-12-04: a word lost every
+  // time). So the room is sampled with a wired/built-in mic, never a
+  // Bluetooth one; with no other mic, the check is skipped (fails open).
+  const BLUETOOTH_RE = /airpods|bluetooth|beats|buds|headset|hands-?free|wh-1000|bose|jabra/i;
+
+  /** The deviceId to sample with: not a Bluetooth headset; null = don't sample. */
+  function pickMic(devices) {
+    const inputs = devices.filter((d) => d.kind === 'audioinput' && d.deviceId && d.deviceId !== 'communications');
+    const safe = inputs.filter((d) => !BLUETOOTH_RE.test(d.label || ''));
+    if (!safe.length) return null;
+    const def = inputs.find((d) => d.deviceId === 'default');
+    if (def && !BLUETOOTH_RE.test(def.label || '')) return 'default';
+    const builtIn = safe.find((d) => /built-?in|macbook|integrad|internal/i.test(d.label || '') && d.deviceId !== 'default');
+    return (builtIn || safe.find((d) => d.deviceId !== 'default') || safe[0]).deviceId;
+  }
+
   let floorDb = NaN;
 
   /** Sample the mic; resolves true when someone is talking. Fails open (false). */
@@ -63,8 +81,10 @@
     let stream = null;
     let ctx = null;
     try {
+      const deviceId = pickMic(await navigator.mediaDevices.enumerateDevices());
+      if (!deviceId) return false; // only a Bluetooth mic: opening it would jump the volume
       stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false },
+        audio: { deviceId: { exact: deviceId }, echoCancellation: true, noiseSuppression: false, autoGainControl: false },
       });
       ctx = new AudioContext();
       const analyser = ctx.createAnalyser();
@@ -91,5 +111,5 @@
     }
   }
 
-  return { SAMPLE_MS, VOICE_DB_OVER_FLOOR, MIN_VOICE_DB, VOICED_FRACTION, bandDb, classify, nextFloor, listen };
+  return { SAMPLE_MS, VOICE_DB_OVER_FLOOR, MIN_VOICE_DB, VOICED_FRACTION, bandDb, classify, nextFloor, pickMic, listen };
 });

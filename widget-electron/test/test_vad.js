@@ -42,3 +42,12 @@ test('the widget page loads the detector before widget.js', () => {
   const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '../renderer/index.html'), 'utf8');
   assert.ok(html.indexOf('src="vad.js"') > -1 && html.indexOf('src="vad.js"') < html.indexOf('src="widget.js"'));
 });
+
+
+test('vad: never samples with a Bluetooth headset mic (AirPods flip to call mode and the volume jumps)', () => {
+  const dev = (deviceId, label) => ({ kind: 'audioinput', deviceId, label });
+  const airpodsDefault = [dev('default', 'Default - AirPods Pro de José'), dev('a1', 'AirPods Pro de José'), dev('b1', 'MacBook Pro Microphone')];
+  assert.equal(V.pickMic(airpodsDefault), 'b1');
+  assert.equal(V.pickMic([dev('default', 'Default - MacBook Pro Microphone'), dev('b1', 'MacBook Pro Microphone')]), 'default');
+  assert.equal(V.pickMic([dev('default', 'Default - AirPods'), dev('a1', 'AirPods')]), null, 'only Bluetooth: skip the check');
+});

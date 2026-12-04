@@ -157,6 +157,7 @@
     </div>
     <div class="live" id="live"></div>
   </div>
+  <script src="volume-slider.js"></script>
   <script>
     const params = new URLSearchParams(location.search);
     const agent = params.get('agent') || '';
@@ -196,6 +197,8 @@
 
     document.getElementById('dismiss').addEventListener('click', (e) => { e.stopPropagation(); act('dismiss'); });
     const hush = document.getElementById('hush');
+    // Held: the volume of all of LAS (a click still silences this message).
+    if (window.LasVolume) window.LasVolume.attachVolumeHold(hush, { get: window.bubble.getVolume, set: window.bubble.setVolume, onChange: window.bubble.onVolume });
     hush.addEventListener('click', (e) => {
       e.stopPropagation();
       if (hush.classList.contains('hushed')) return;

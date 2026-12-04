@@ -2210,3 +2210,23 @@ test('global ⚙: "Summarize after" reads and writes the backend queue settings'
   assert.match(main, /ipcMain\.handle\('speech-settings:get'/);
   assert.match(main, /\/queue\/settings`, \{\s*method: 'PUT'/);
 });
+
+test('volume: holding 🔊 (widget and bubble) opens one LAS-wide volume slider; a click still mutes/hushes', () => {
+  const V = require('../renderer/volume-slider.js');
+  assert.equal(V.volumeFromX(50, 0, 100), 0.5);
+  assert.equal(V.volumeFromX(-10, 0, 100), 0);
+  assert.equal(V.volumeFromX(500, 0, 100), 1);
+  const slider = readSrc('renderer/volume-slider.js');
+  assert.match(slider, /e\.stopImmediatePropagation\(\)/, 'the click that ends a hold is swallowed');
+  const widget = readSrc('renderer/widget.js');
+  assert.match(widget, /attachVolumeHold\(speakerEl,/);
+  assert.match(widget, /audioEl\.volume = appVolume/);
+  assert.match(widget, /currentSpeech\.audioEl\.volume = v/, 'the clip playing follows the slider');
+  const bubble = readSrc('renderer/bubble.html');
+  assert.match(bubble, /<script src="volume-slider\.js"><\/script>/);
+  assert.match(bubble, /attachVolumeHold\(hush,/);
+  assert.match(readSrc('renderer/index.html'), /<script src="volume-slider\.js"><\/script>\s*<script src="widget\.js">/);
+  const main = readSrc('main.js');
+  assert.match(main, /store\.set\('appVolume', clean\)/);
+  assert.match(main, /bubbles\.broadcast\('app-volume', clean\)/);
+});

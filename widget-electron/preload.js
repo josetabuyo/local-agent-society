@@ -236,6 +236,9 @@ contextBridge.exposeInMainWorld('las', {
   // Machine-wide mute (`las mute`): every agent on this Mac silent or not.
   getMuteAll: () => ipcRenderer.invoke('mute-all:get'),
   setMuteAll: (on) => ipcRenderer.invoke('mute-all:set', on),
+  getAppVolume: () => ipcRenderer.invoke('app-volume:get'),
+  setAppVolume: (v) => ipcRenderer.invoke('app-volume:set', v),
+  onAppVolume: (cb) => ipcRenderer.on('app-volume', (_e, v) => cb(v)),
   getSpeechSettings: () => ipcRenderer.invoke('speech-settings:get'),
   setSpeechSettings: (patch) => ipcRenderer.invoke('speech-settings:set', patch),
   onMicRequest: (cb) => ipcRenderer.on('mic:request', (_event, command) => cb(command || 'start')),

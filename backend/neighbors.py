@@ -1,5 +1,10 @@
 """Neighbor machines: Macs/PCs in the same room, which go quiet together.
 
+Two signals travel between them: `mic-hold` (the user's mic is open there —
+everything here pauses) and `speaking` (an agent there is talking — nothing
+NEW starts here until it ends; the two machines take turns, one voice at a
+time across both).
+
 When the user opens the mic on one machine, every machine listed as a
 neighbor stops speaking too: a voice from the Mac across the desk ruins a
 dictation as much as one from this Mac. The list is explicit (`las nearby add
@@ -22,6 +27,9 @@ from pathlib import Path
 SEND_TOPIC = "vortexia/env-signal/send"
 RECV_TOPIC = "vortexia/env-signal/recv"
 MIC_HOLD = "mic-hold"
+SPEAKING = "speaking"   # an agent of that machine is talking: don't start one here
+SPEAKING_TTL_S = 45.0   # renewed every SPEAKING_RENEW_S while the clip plays
+SPEAKING_RENEW_S = 15.0
 HOLD_TTL_S = 30.0
 ENV_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
 
@@ -92,3 +100,17 @@ def parse_recv(payload: dict, neighbors: list[str]) -> tuple[str, bool] | None:
     if env not in neighbors or not isinstance(signal, dict) or signal.get("type") != MIC_HOLD:
         return None
     return env, bool(signal.get("holding"))
+
+
+def speaking_signal(on: bool) -> dict:
+    return {"type": SPEAKING, "on": bool(on)}
+
+
+def parse_speaking(payload: dict, neighbors: list[str]) -> tuple[str, bool] | None:
+    """(env, on) for a neighbor's speaking turn; None for anything else."""
+    if not isinstance(payload, dict):
+        return None
+    env, signal = payload.get("from"), payload.get("signal")
+    if env not in neighbors or not isinstance(signal, dict) or signal.get("type") != SPEAKING:
+        return None
+    return env, bool(signal.get("on"))

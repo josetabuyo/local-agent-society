@@ -262,7 +262,11 @@ function createBubbles({ sources, log, onAction }) {
     return b;
   }
 
-  return { show, showDictation, hasDictation, handle, micStatus, closeAll, count: () => bubbles.length };
+  function broadcast(channel, ...args) {
+    for (const b of bubbles) if (!b.win.isDestroyed()) b.win.webContents.send(channel, ...args);
+  }
+
+  return { show, showDictation, hasDictation, handle, micStatus, broadcast, closeAll, count: () => bubbles.length };
 }
 
 module.exports = { createBubbles, stackPositions, BUBBLE_WIDTH, BUBBLE_TTL_MS, BUBBLE_MAX_PER_STACK };

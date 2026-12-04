@@ -38,3 +38,10 @@ def test_the_neighbor_list_persists(tmp_path):
     assert nb.NeighborList(path, load, save).all() == ["ba-win", "uy-mac"]
     assert lst.remove("ba-win") == ["uy-mac"]
     assert nb.valid_env("uy-mac") and not nb.valid_env("Bad Name")
+
+
+def test_parse_speaking_only_from_neighbors():
+    assert nb.parse_speaking({"from": "uy-mac", "signal": nb.speaking_signal(True)}, ["uy-mac"]) == ("uy-mac", True)
+    assert nb.parse_speaking({"from": "x", "signal": nb.speaking_signal(True)}, ["uy-mac"]) is None
+    assert nb.parse_speaking({"from": "uy-mac", "signal": nb.mic_hold_signal(True)}, ["uy-mac"]) is None
+    assert nb.parse_recv({"from": "uy-mac", "signal": nb.speaking_signal(True)}, ["uy-mac"]) is None
