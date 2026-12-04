@@ -32,13 +32,20 @@ IGNORED = {
 }
 
 
+# A name the OS cut short — "(Local Agent Soci)" in `ps` on uy-mac, 2026-12-04:
+# the widget's own dictation counted as "another app" — still matches by prefix.
+IGNORED_PREFIXES = ("local agent soc", "electron helper")
+
+
 def _basename(path: str) -> str:
-    return os.path.basename(path.replace("\\", "/")).lower().removesuffix(".exe")
+    return os.path.basename(path.replace("\\", "/")).lower().removesuffix(".exe").strip("() ")
 
 
 def counts(name: str, extra_ignored: set[str] | None = None) -> bool:
     base = _basename(name)
-    return bool(base) and base not in IGNORED and base not in (extra_ignored or set())
+    if not base or base in IGNORED or base in (extra_ignored or set()):
+        return False
+    return not base.startswith(IGNORED_PREFIXES)
 
 
 # ── macOS ────────────────────────────────────────────────────────────────────

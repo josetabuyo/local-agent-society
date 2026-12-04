@@ -2019,7 +2019,8 @@ def _signal_neighbors(holding: bool) -> None:
 
 @app.get("/nearby")
 def get_nearby():
-    return {"neighbors": _neighbors.all(), "holding_now": _remote_holds.holders(),
+    return {"neighbors": _neighbors.all(), "mic_open_here": time.monotonic() < _mic_hold_until,
+            "holding_now": _remote_holds.holders(),
             "speaking_now": _remote_speakers.holders(), "apps_on_mic": _apps_talking}
 
 

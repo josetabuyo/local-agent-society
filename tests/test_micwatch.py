@@ -25,3 +25,10 @@ def test_capturing_never_raises(monkeypatch):
 def test_talking_apps_names_each_app_once(monkeypatch):
     monkeypatch.setattr(mw, "capturing", lambda: [(1, "/bin/claude"), (2, "/bin/claude"), (3, "corespeechd")])
     assert mw.talking_apps() == ["claude"]
+
+
+def test_a_truncated_widget_name_is_still_the_widget():
+    # uy-mac, 2026-12-04: ps printed "(Local Agent Soci)" for the widget's own dictation
+    assert not mw.counts("(Local Agent Soci)")
+    assert not mw.counts("/Applications/Local Agent Society.app/Contents/Frameworks/Local Agent Society Helper (Renderer)")
+    assert mw.counts("claude")
