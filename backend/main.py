@@ -327,7 +327,7 @@ def _drain_one() -> bool:
     speak_id = uuid.uuid4().hex
     tag = f"speak {speak_id[:8]} for {name!r}"
     pending = {"started": threading.Event(), "playing": threading.Event(), "done": threading.Event(),
-               "granted": False, "duration_s": None, "name": name}
+               "granted": False, "duration_s": None, "name": name, "queued_ts": msg.get("ts")}
     with _speak_acks_lock:
         _speak_acks[speak_id] = pending
     t0 = time.time()
@@ -2188,6 +2188,21 @@ def put_speech_settings(body: SpeechSettings):
     clean = digest.clean_settings(merged)
     save_json(SPEECH_SETTINGS_FILE, clean)
     return {**clean, "defaults": digest.DEFAULTS, "limits": digest.LIMITS}
+
+
+@app.get("/queue/pending/{name}")
+def queue_pending(name: str, after: int = 0):
+    """`name`'s speech not yet in its chat — still queued, or popped and on its
+    way to a widget — enqueued after `after` (ms). The turn hook asks this
+    before speaking a closing report for an agent: a `las speak` waiting
+    behind a mic hold or a slow synthesis is a report already given."""
+    since = after / 1000
+    with _queue_lock:
+        queued = [m for m in load_json(QUEUE_FILE, []) if m.get("name") == name]
+    with _speak_acks_lock:
+        in_flight = [{"name": p["name"], "ts": p.get("queued_ts")} for p in _speak_acks.values() if p.get("name") == name]
+    items = [m for m in queued + in_flight if not isinstance(m.get("ts"), (int, float)) or m["ts"] >= since]
+    return {"agent": name, "count": len(items)}
 
 
 @app.get("/queue")

@@ -139,3 +139,20 @@ def test_windows_repins_a_bare_las_hook_to_the_absolute_las_exe(tmp_path, monkey
     assert hooks["Stop"][0]["hooks"][0]["command"] == "C:/Users/u/.las/bin/las.exe hook claude-stop"
     assert hooks["UserPromptSubmit"][0]["hooks"][0]["command"] == "C:/Users/u/.las/bin/las.exe hook claude-prompt"
     assert len(hooks["Stop"]) == 1, "repinned, not duplicated"
+
+
+def test_a_speak_still_in_the_queue_counts_as_spoken():
+    # DataLake, 2026-12-04: the agent's `las speak` waited 33 s in the queue,
+    # the hook saw no speak in the chat and spoke a second report.
+    def fetch(url):
+        return {"count": 1} if "/queue/pending/" in url else {"messages": []}
+    assert th.spoke_since("Alpha", 1000, fetch) is True
+    assert th.spoke_since("Alpha", 1000, lambda u: {"count": 0} if "/queue/pending/" in u else {"messages": []}) is False
+
+
+def test_an_older_backend_without_the_pending_endpoint_falls_back_to_the_chat():
+    def fetch(url):
+        if "/queue/pending/" in url:
+            raise OSError("404")
+        return {"messages": []}
+    assert th.spoke_since("Alpha", 1000, fetch) is False

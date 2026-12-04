@@ -80,14 +80,24 @@ def is_housekeeping(text: str) -> bool:
 
 
 def spoke_since(name: str, since_ms: int, fetch=None) -> bool | None:
-    """Did `name` speak (a `las speak`, recorded in its chat) after `since_ms`?
-    None when the backend can't tell — then nobody gets nudged."""
-    url = f"{BACKEND}/agents/{urllib.parse.quote(name)}/chat?after={int(since_ms)}&limit=200"
+    """Did `name` speak after `since_ms`? A `las speak` counts from the moment
+    it is queued: it reaches the chat only when the drainer publishes it,
+    which can be a minute later (a mic hold, another agent talking, a slow
+    synthesis) — and a report spoken in that gap is heard twice (DataLake,
+    2026-12-04). None when the backend can't tell — then nobody gets nudged."""
+    quoted = urllib.parse.quote(name)
+    get = fetch or (lambda u: json.loads(urllib.request.urlopen(u, timeout=2).read()))
     try:
-        body = fetch(url) if fetch else json.loads(urllib.request.urlopen(url, timeout=2).read())
+        body = get(f"{BACKEND}/agents/{quoted}/chat?after={int(since_ms)}&limit=200")
     except Exception:
         return None
-    return any(m.get("kind") == "speak" for m in body.get("messages", []))
+    if any(m.get("kind") == "speak" for m in body.get("messages", [])):
+        return True
+    try:
+        pending = get(f"{BACKEND}/queue/pending/{quoted}?after={int(since_ms)}")
+    except Exception:
+        return False   # an older backend: the chat is all it can tell
+    return bool(pending.get("count"))
 
 
 def nudge_text(name: str, cfg: dict) -> str:

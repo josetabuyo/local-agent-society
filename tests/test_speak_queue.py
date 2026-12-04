@@ -383,3 +383,16 @@ def test_queue_settings_endpoint_clamps(app_module):
     r = c.put("/queue/settings", json={"summarize_after": 1, "summarize_wait_s": 99999}).json()
     assert r["summarize_after"] == 2 and r["summarize_wait_s"] == 3600
     assert c.put("/queue/settings", json={"summarize_wait_s": 45}).json() == {**r, "summarize_wait_s": 45}
+
+
+def test_queue_pending_counts_an_agents_queued_speech_after_a_time(app_module):
+    main = app_module
+    c = TestClient(main.app)
+    main.save_json(main.QUEUE_FILE, [
+        {"text": "a", "name": "A", "ts": 100.0},
+        {"text": "b", "name": "A", "ts": 200.0},
+        {"text": "c", "name": "B", "ts": 300.0},
+    ])
+    assert c.get("/queue/pending/A?after=150000").json()["count"] == 1
+    assert c.get("/queue/pending/A").json()["count"] == 2
+    assert c.get("/queue/pending/C").json()["count"] == 0
