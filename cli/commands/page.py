@@ -6,9 +6,9 @@ the shared look in the agent's widget color, one card per subject, the dates,
 the archive, and telling an open tab that something changed.
 
 Files, all in the agent's folder and kept out of git (.git/info/exclude):
-  las-page.html           the page
-  las-page-archive.html   cards put away
-  las-page-files/         images and data the cards use, and stamp.js
+  communication.html           the page
+  communication-archive.html   cards put away
+  communication-files/         images and data the cards use, and stamp.js
 """
 from __future__ import annotations
 
@@ -25,7 +25,9 @@ import click
 from cli.path_utils import agent_config_path, find_nearest_agent_dir
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "page_template.html"
-PAGE, ARCHIVE, FILES = "las-page.html", "las-page-archive.html", "las-page-files"
+PAGE, ARCHIVE, FILES = "communication.html", "communication-archive.html", "communication-files"
+# The names of its first day (2026-12-08): renamed wherever they are found.
+OLD_NAMES = {"las-page.html": PAGE, "las-page-archive.html": ARCHIVE, "las-page-files": FILES}
 DEFAULT_COLOR = "#3d5a80"
 CARDS_MARK = "<!-- cards:"
 TODO = "<!-- write this card -->"
@@ -102,21 +104,40 @@ def _sync(folder: Path, config: dict) -> None:
 def _exclude_from_git(folder: Path) -> None:
     """Cards are for the human at this screen: keep them out of the repo, without touching its .gitignore."""
     try:
-        run = subprocess.run(["git", "-C", str(folder), "rev-parse", "--git-path", "info/exclude"], capture_output=True, text=True)
+        run = subprocess.run(["git", "-C", str(folder), "rev-parse", "--show-prefix", "--git-path", "info/exclude"], capture_output=True, text=True)
     except OSError:  # no git on this machine
         return
     if run.returncode:
         return
-    exclude = folder / run.stdout.strip()
+    prefix, git_path = run.stdout.split("\n")[:2]
+    exclude = folder / git_path
     text = _read(exclude) if exclude.exists() else ""
-    missing = [p for p in (PAGE, ARCHIVE, FILES + "/") if p not in text.splitlines()]
+    # Anchored to this folder: the repo may have a communication.html of its own elsewhere.
+    missing = [p for p in (f"/{prefix}{n}" for n in (PAGE, ARCHIVE, FILES + "/")) if p not in text.splitlines()]
     if missing:
         exclude.parent.mkdir(parents=True, exist_ok=True)
         _write(exclude, text + ("" if not text or text.endswith("\n") else "\n") + "\n".join(missing) + "\n")
 
 
+def _rename_old(folder: Path) -> None:
+    if not (folder / "las-page.html").exists() or any((folder / new).exists() for new in OLD_NAMES.values()):
+        return
+    _exclude_from_git(folder)
+    for old, new in OLD_NAMES.items():
+        if (folder / old).exists():
+            (folder / old).rename(folder / new)
+    for name in (PAGE, ARCHIVE):
+        if (folder / name).exists():
+            _write(folder / name, _read(folder / name).replace("las-page-files/", FILES + "/"))
+    click.echo(f"Renamed las-page.html to {PAGE}: give the human the new address.", err=True)
+
+
 def _ensure() -> tuple[Path, dict, bool]:
     folder, config = _agent()
+    _rename_old(folder)
+    if (folder / PAGE).exists() and "<!-- las:head " not in _read(folder / PAGE):
+        raise click.ClickException(f"{folder / PAGE} was not made by `las page`. Rename it (communication-old.html), run this again, "
+                                   "and move its live cards to the new one.")
     created = not (folder / PAGE).exists()
     if created:
         _exclude_from_git(folder)
@@ -171,7 +192,7 @@ def _open(path: Path, card_id: str = "") -> None:
 @click.option("--no-open", is_flag=True, help="Create or refresh it without opening the browser.")
 @click.pass_context
 def page(ctx, no_open):
-    """This agent's visual page (las-page.html): create it, take the widget's color, open it.
+    """This agent's visual page (communication.html): create it, take the widget's color, open it.
 
     \b
       las page                        create if missing, then open it
@@ -262,7 +283,7 @@ def done(card_id, open_it):
 @page.command("archive")
 @click.argument("card_id", metavar="ID")
 def archive_cmd(card_id):
-    """Put a card away in las-page-archive.html. `las page card ID` brings it back."""
+    """Put a card away in communication-archive.html. `las page card ID` brings it back."""
     folder, config, _ = _ensure()
     path, archive = folder / PAGE, folder / ARCHIVE
     card = _find(path, card_id)

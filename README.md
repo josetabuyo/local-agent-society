@@ -120,7 +120,7 @@ las link [--agent NAME] [--tty PATH]    # link the current (or given) terminal t
 
 ### The agent's page
 
-Every agent keeps a visual page, `las-page.html` in its folder, printed in its widget color: a welcome slide and one card per subject, for what is better seen than read in a terminal. Ask the agent: "explain it on your page".
+Every agent keeps a visual page, `communication.html` in its folder, printed in its widget color: a welcome slide and one card per subject, for what is better seen than read in a terminal. Ask the agent: "explain it on your page".
 
 ```bash
 las page                      # create it if missing and open it

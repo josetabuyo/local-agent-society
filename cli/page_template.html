@@ -146,8 +146,8 @@ input[type=range] { width: 100%; }
   else nav.append(make('p', { className: 'empty', textContent: archive ? (es ? 'No hay tarjetas archivadas.' : 'No archived cards.')
     : (es ? 'Pedime que te explique algo en profundidad y lo armo acá, en una tarjeta.' : 'Ask me to explain something in depth and I will build it here, on a card.') }));
   const archived = +$('meta[name=las-archived]').content;
-  if (archive) nav.append(make('a', { className: 'more', href: 'las-page.html', textContent: es ? 'Volver a la página' : 'Back to the page' }));
-  else if (archived) nav.append(make('a', { className: 'more', href: 'las-page-archive.html', textContent: es ? `Archivo (${archived})` : `Archive (${archived})` }));
+  if (archive) nav.append(make('a', { className: 'more', href: 'communication.html', textContent: es ? 'Volver a la página' : 'Back to the page' }));
+  else if (archived) nav.append(make('a', { className: 'more', href: 'communication-archive.html', textContent: es ? `Archivo (${archived})` : `Archive (${archived})` }));
 
   // The name fills the cover, whatever its length.
   const head = $('.masthead'), cover = $('.cover');
@@ -187,7 +187,7 @@ input[type=range] { width: 100%; }
     if (!still) requestAnimationFrame(loop);
   }
 
-  // `las page done` rewrites las-page-files/stamp.js. An open tab offers the news; nothing moves until you click.
+  // `las page done` rewrites communication-files/stamp.js. An open tab offers the news; nothing moves until you click.
   addEventListener('load', () => setTimeout(() => {   // after the browser restored the old position
     const go = sessionStorage.lasGo; delete sessionStorage.lasGo;
     if (go) document.getElementById(go)?.scrollIntoView({ behavior: 'instant' });
@@ -199,7 +199,7 @@ input[type=range] { width: 100%; }
     pill.textContent = (es ? 'Ver lo nuevo: ' : 'See what’s new: ') + s.title;
     pill.onclick = () => { sessionStorage.lasGo = s.id; location.reload(); };
   };
-  const poll = () => { if (document.hidden) return; const s = make('script', { src: 'las-page-files/stamp.js?' + Date.now() }); s.onload = s.onerror = () => s.remove(); document.head.append(s); };
+  const poll = () => { if (document.hidden) return; const s = make('script', { src: 'communication-files/stamp.js?' + Date.now() }); s.onload = s.onerror = () => s.remove(); document.head.append(s); };
   if (!archive) { poll(); setInterval(poll, 4000); document.addEventListener('visibilitychange', poll); }
 })();
 </script>

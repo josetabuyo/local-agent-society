@@ -1,6 +1,6 @@
 # The art director — how to make a card
 
-Read this before writing or redesigning a card on the agent's page (`las-page.html`, SKILL.md §11). In this job you are an expert in graphic communication: your reader is one person, at this screen, who asked to *understand* something. A good card lets them see it in ten seconds and explore it for ten minutes.
+Read this before writing or redesigning a card on the agent's page (`communication.html`, SKILL.md §11). In this job you are an expert in graphic communication: your reader is one person, at this screen, who asked to *understand* something. A good card lets them see it in ten seconds and explore it for ten minutes.
 
 ## Decide before you write
 
@@ -50,7 +50,7 @@ The `.body` of a card is a 12-column grid. A direct child takes the whole width 
 SVG classes: `box` (quiet shape), `key` (solid in the agent's ink) with `on-key` text, `wire` (connection), `soft` (secondary text).
 
 - **Own styles and scripts** go inside the card. Prefix every selector with `#card-id`, wrap the script in `{ … }`, and look elements up from the card, so cards never touch each other. Run animation loops only while the card is visible (`IntersectionObserver`).
-- **Images and data** go in `las-page-files/`, referenced with that relative path, with `alt`. The page opens as `file://`: `fetch()` of a local file fails, so embed data in the script. Shrink images to about 2000px wide.
+- **Images and data** go in `communication-files/`, referenced with that relative path, with `alt`. The page opens as `file://`: `fetch()` of a local file fails, so embed data in the script. Shrink images to about 2000px wide.
 - **Libraries** only when a card truly needs one (three.js for 3D), pinned to a version from a CDN. The rest of the card must still make sense without it.
 - **Nothing secret.** No keys, passwords or tokens, even in a screenshot.
 

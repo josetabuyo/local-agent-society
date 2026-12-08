@@ -53,7 +53,7 @@ def test_create_uses_the_agents_identity_and_stays_out_of_git(agent):
     write_card(agent, "uno")
     las("done", "uno")
     status = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True, cwd=agent).stdout
-    assert "las-page" not in status
+    assert "communication" not in status
 
 
 def test_text_on_the_agents_color_is_the_readable_one():
@@ -111,3 +111,29 @@ def test_outside_an_agent_folder_it_says_so(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "find_nearest_agent_dir", lambda _cwd: None)
     monkeypatch.chdir(tmp_path)
     assert ".las-agent.json" in las("--no-open", ok=False)
+
+
+def test_the_first_days_names_are_renamed_with_their_cards_and_images(agent):
+    write_card(agent, "foto", f'<img src="{mod.FILES}/a.png" alt="">')
+    (agent / mod.FILES).mkdir()
+    (agent / mod.FILES / "a.png").write_bytes(b"x")
+    (agent / mod.PAGE).write_text(html_of(agent).replace(mod.FILES, "las-page-files"), encoding="utf-8")
+    for old, new in mod.OLD_NAMES.items():
+        if (agent / new).exists():
+            (agent / new).rename(agent / old)
+    las("done", "foto")
+    assert ids(agent) == ["foto"] and not (agent / "las-page.html").exists() and (agent / mod.FILES / "a.png").exists()
+
+
+def test_a_page_made_by_hand_is_never_overwritten(agent):
+    (agent / mod.PAGE).write_text("<h1>mine</h1>")
+    assert "not made by" in las("--no-open", ok=False)
+    assert html_of(agent) == "<h1>mine</h1>"
+
+
+def test_only_the_agents_own_page_is_ignored_by_git(agent):
+    las("--no-open")
+    (agent / "docs").mkdir()
+    (agent / "docs" / mod.PAGE).write_text("a page of the repo")
+    status = subprocess.run(["git", "status", "--porcelain", "-uall"], capture_output=True, text=True, cwd=agent).stdout
+    assert f"docs/{mod.PAGE}" in status and f"?? {mod.PAGE}" not in status
