@@ -103,3 +103,11 @@ def test_closing_report_is_written_not_spoken_by_the_agent():
     assert "You don't speak it — you write it." in report
     assert "first paragraph of prose" in report
     assert 'Do NOT end a turn with `las speak "Reportando: …"`' in report
+
+
+def test_skill_teaches_the_page_and_ships_its_design_guide_to_claude_and_codex():
+    root = Path(__file__).parent.parent
+    assert "## 11. Your page" in SKILL and "the page is not a log" in SKILL and "page-design.md" in SKILL
+    assert (root / ".claude/skills/las-agent/page-design.md").exists()
+    for installer in ("install.sh", "install.ps1"):
+        assert ".agents" in (root / installer).read_text(encoding="utf-8")

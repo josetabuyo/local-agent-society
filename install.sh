@@ -100,9 +100,12 @@ done
 
 # las-agent lives under .claude/skills (project-tracked) instead of skills/,
 # since it doubles as this repo's own Claude Code skill.
-mkdir -p ~/.claude/skills/las-agent
-cp "$INSTALL_DIR/.claude/skills/las-agent/SKILL.md" ~/.claude/skills/las-agent/SKILL.md
-echo "         skill: las-agent"
+# Codex reads user skills from ~/.agents/skills (copies: it has missed symlinks).
+for dir in ~/.claude/skills/las-agent ~/.agents/skills/las-agent; do
+    mkdir -p "$dir"
+    cp "$INSTALL_DIR"/.claude/skills/las-agent/*.md "$dir/"
+done
+echo "         skill: las-agent (Claude and Codex)"
 
 # ── 4. Update ~/.claude/settings.json ────────────────────────────────────────
 # No Stop hook here anymore — the old one just spoke a fixed "Here! <Family>"

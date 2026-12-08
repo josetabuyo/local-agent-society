@@ -118,6 +118,18 @@ las link [--agent NAME] [--tty PATH]    # link the current (or given) terminal t
 
 `las agent focus` also acts as the wake-up path: if an agent has no live terminal session, is marked inactive, and has `wake-enable`d, it opens a new iTerm2 window running `las claude` in the agent's directory and marks it active again — instead of just reporting "not found". No permission flag is forced: the session uses your own Claude settings (e.g. auto mode); pass flags by hand with `las claude [args]`.
 
+### The agent's page
+
+Every agent keeps a visual page, `las-page.html` in its folder, printed in its widget color: a welcome slide and one card per subject, for what is better seen than read in a terminal. Ask the agent: "explain it on your page".
+
+```bash
+las page                      # create it if missing and open it
+las page list                 # its cards
+las page card ID "Title"      # the card about a subject: found, back from the archive, or created
+las page done ID              # after an edit: check it, date it, tell the open tab
+las page archive ID           # put a card away
+```
+
 ### Voices
 ```
 las voices list [--lang es] [--gender male] [--free]   # Kokoro voices and who speaks with each
@@ -375,6 +387,7 @@ Tests: `npm test` in `widget-electron/` (node's built-in runner).
 
 | Skill | What it does |
 |---|---|
+| `las-agent` | How to be an agent of the society, its visual page included (also installed for Codex) |
 | `/local-agent-voice` | Change the agent's Kokoro voice (`tts_voice`) |
 | `/local-agent-pronunciation` | Set a phonetic hint for TTS |
 | `/local-agent-widget` | Reopen the floating widget |

@@ -1,0 +1,113 @@
+"""`las page`: one HTML per agent, one card per subject (cli/commands/page.py)."""
+import json
+import re
+import subprocess
+
+import pytest
+from click.testing import CliRunner
+
+from cli.commands import page as mod
+
+
+@pytest.fixture
+def agent(tmp_path, monkeypatch):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    config = {"name": "Test <Agent>", "locale": "es-ES", "color": "#ffe047", "short_description": "Corto & claro"}
+    (tmp_path / ".las-agent.json").write_text(json.dumps(config), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(mod.webbrowser, "open", lambda url: pytest.fail(f"opened {url}"))
+    return tmp_path
+
+
+def las(*args, ok=True):
+    result = CliRunner().invoke(mod.page, list(args))
+    assert (result.exit_code == 0) is ok, result.output
+    return result.output
+
+
+def html_of(folder, name=mod.PAGE):
+    return (folder / name).read_text(encoding="utf-8")
+
+
+def write_card(folder, card_id, body="<p>ok</p>"):
+    las("card", card_id, card_id.title())
+    text = html_of(folder).replace(mod.TODO, body).replace('<p class="lead"></p>', '<p class="lead">Sí.</p>')
+    (folder / mod.PAGE).write_text(text, encoding="utf-8")
+
+
+def redate(folder, card_id, created):
+    text = re.sub(rf'(id="{card_id}" data-created=")[^"]*', rf"\g<1>{created}", html_of(folder))
+    (folder / mod.PAGE).write_text(text, encoding="utf-8")
+
+
+def ids(folder, name=mod.PAGE):
+    return [c["id"] for c in mod._cards(html_of(folder, name))]
+
+
+def test_create_uses_the_agents_identity_and_stays_out_of_git(agent):
+    assert "goals" in las("--no-open")
+    text = html_of(agent)
+    assert "--agent: #ffe047" in text and "--on-agent: #000000" in text
+    assert "Test &lt;Agent&gt;" in text and "Corto &amp; claro" in text and 'lang="es-ES"' in text
+    assert "{{" not in text
+    write_card(agent, "uno")
+    las("done", "uno")
+    status = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True, cwd=agent).stdout
+    assert "las-page" not in status
+
+
+def test_text_on_the_agents_color_is_the_readable_one():
+    assert mod.on_color("#0400ff") == "#ffffff"
+    assert mod.on_color("#f2c0c0") == "#000000"
+
+
+def test_a_new_widget_color_reaches_the_page_and_what_the_agent_wrote_survives(agent):
+    write_card(agent, "uno", "<p>mío \\1</p>")
+    config = json.loads((agent / ".las-agent.json").read_text())
+    (agent / ".las-agent.json").write_text(json.dumps({**config, "color": "#0400ff"}))
+    las("list")
+    assert "--agent: #0400ff" in html_of(agent) and "<p>mío \\1</p>" in html_of(agent)
+
+
+def test_one_subject_is_one_card(agent):
+    write_card(agent, "mic")
+    before = html_of(agent)
+    assert "Exists" in las("card", "mic", "Another title")
+    assert html_of(agent) == before
+
+
+def test_unknown_card_without_title_and_bad_id_are_refused(agent):
+    las("card", "nada", ok=False)
+    las("card", "Not An Id", "x", ok=False)
+
+
+def test_done_refuses_an_unfinished_card_and_dates_a_finished_one(agent):
+    las("card", "mic", "Mic")
+    assert "empty" in las("done", "mic", ok=False)
+    write_card(agent, "foto", f'<img src="{mod.FILES}/a.png" alt="">')
+    assert "missing file" in las("done", "foto", ok=False)
+    (agent / mod.FILES).mkdir()
+    (agent / mod.FILES / "a.png").write_bytes(b"x")
+    redate(agent, "foto", "2026-01-01T10:00+00:00")
+    las("done", "foto")
+    card = mod._find(agent / mod.PAGE, "foto")
+    assert card["created"].startswith("2026-01-01") and not card["updated"].startswith("2026-01-01")
+    assert '"id": "foto"' in (agent / mod.FILES / "stamp.js").read_text()
+
+
+def test_newest_first_and_a_card_returns_from_the_archive_to_its_place(agent):
+    for card_id, created in (("a", "2026-01-01T10:00+00:00"), ("b", "2026-02-01T10:00+00:00"), ("c", "2026-03-01T10:00+00:00")):
+        write_card(agent, card_id)
+        redate(agent, card_id, created)
+    assert ids(agent) == ["c", "b", "a"]
+    las("archive", "b")
+    assert ids(agent) == ["c", "a"] and ids(agent, mod.ARCHIVE) == ["b"]
+    assert 'name="las-archived" content="1"' in html_of(agent)
+    assert "Back from the archive" in las("card", "b")
+    assert ids(agent) == ["c", "b", "a"] and ids(agent, mod.ARCHIVE) == []
+
+
+def test_outside_an_agent_folder_it_says_so(tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "find_nearest_agent_dir", lambda _cwd: None)
+    monkeypatch.chdir(tmp_path)
+    assert ".las-agent.json" in las("--no-open", ok=False)

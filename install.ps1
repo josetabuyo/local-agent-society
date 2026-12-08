@@ -160,8 +160,11 @@ foreach ($s in "local-agent-voice", "local-agent-pronunciation", "local-agent-wi
     (Get-Content -Raw -Encoding utf8 (Join-Path $Repo "skills\$s\SKILL.md")).Replace("INSTALL_DIR", $Repo.Replace("\", "/")) |
         Set-Content -Encoding utf8 (Join-Path $skills "$s\SKILL.md")
 }
-New-Item -ItemType Directory -Force (Join-Path $skills "las-agent") | Out-Null
-Copy-Item -Force (Join-Path $Repo ".claude\skills\las-agent\SKILL.md") (Join-Path $skills "las-agent\SKILL.md")
+# Codex reads user skills from ~\.agents\skills.
+foreach ($root in $skills, (Join-Path $env:USERPROFILE ".agents\skills")) {
+    New-Item -ItemType Directory -Force (Join-Path $root "las-agent") | Out-Null
+    Copy-Item -Force (Join-Path $Repo ".claude\skills\las-agent\*.md") (Join-Path $root "las-agent")
+}
 
 # ── 6. This machine's identity in the society (first time only) ──────────────
 Step "6/8" "Society identity"

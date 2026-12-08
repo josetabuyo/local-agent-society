@@ -1,0 +1,275 @@
+"""`las page` — the agent's visual page: one HTML in its folder, next to the chat.
+
+The agent writes the cards by hand (the craft is in the las-agent skill,
+page-design.md). This command owns what must not depend on an agent's care:
+the shared look in the agent's widget color, one card per subject, the dates,
+the archive, and telling an open tab that something changed.
+
+Files, all in the agent's folder and kept out of git (.git/info/exclude):
+  las-page.html           the page
+  las-page-archive.html   cards put away
+  las-page-files/         images and data the cards use, and stamp.js
+"""
+from __future__ import annotations
+
+import html
+import json
+import re
+import subprocess
+import webbrowser
+from datetime import datetime
+from pathlib import Path
+
+import click
+
+from cli.path_utils import agent_config_path, find_nearest_agent_dir
+
+TEMPLATE = Path(__file__).resolve().parents[1] / "page_template.html"
+PAGE, ARCHIVE, FILES = "las-page.html", "las-page-archive.html", "las-page-files"
+DEFAULT_COLOR = "#3d5a80"
+CARDS_MARK = "<!-- cards:"
+TODO = "<!-- write this card -->"
+_CARD = re.compile(r"<!-- card:(?P<id>[a-z0-9-]+) -->\n.*?<!-- /card:(?P=id) -->\n", re.S)
+_ID = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+
+
+def _now() -> str:
+    return datetime.now().astimezone().isoformat(timespec="minutes")
+
+
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def _write(path: Path, text: str) -> None:
+    path.write_text(text, encoding="utf-8")
+
+
+def on_color(color: str) -> str:
+    """Black or white, whichever has more WCAG contrast on `color`."""
+    def linear(c: float) -> float:
+        return c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4
+    r, g, b = (linear(int(color[i:i + 2], 16) / 255) for i in (1, 3, 5))
+    lum = .2126 * r + .7152 * g + .0722 * b
+    return "#000000" if (lum + .05) / .05 >= 1.05 / (lum + .05) else "#ffffff"
+
+
+def _agent() -> tuple[Path, dict]:
+    found = find_nearest_agent_dir(Path.cwd())
+    config = agent_config_path(found) if found else None
+    if not config:
+        raise click.ClickException("no .las-agent.json here — run this in an agent's folder.")
+    return Path(found), json.loads(config.read_text(encoding="utf-8"))
+
+
+def _render(config: dict, kind: str, archived: int) -> str:
+    color = str(config.get("color") or "")
+    color = color if re.fullmatch(r"#[0-9a-fA-F]{6}", color) else DEFAULT_COLOR
+    es = str(config.get("locale") or "").startswith("es")
+    name = config.get("name") or "Agent"
+    archive_word = "Archivo" if es else "Archive"
+    values = {
+        "lang": config.get("locale") or "en-US", "kind": kind, "archived": str(archived),
+        "color": color, "on_color": on_color(color), "name": name,
+        "title": f"{name}, {archive_word.lower()}" if kind == "archive" else name,
+        "short": archive_word if kind == "archive" else config.get("short_description") or "",
+        "long": "" if kind == "archive" else config.get("long_description") or "",
+    }
+    return re.sub(r"\{\{(\w+)\}\}", lambda m: html.escape(values[m[1]]), _read(TEMPLATE))
+
+
+def _region(name: str) -> re.Pattern:
+    return re.compile(rf"<!-- las:{name} .*?<!-- /las:{name} -->", re.S)
+
+
+def _sync(folder: Path, config: dict) -> None:
+    """Both files get today's look and color; what the agent wrote is not touched."""
+    archive = folder / ARCHIVE
+    archived = len(_cards(_read(archive))) if archive.exists() else 0
+    for path, kind in ((folder / PAGE, "page"), (archive, "archive")):
+        if not path.exists():
+            continue
+        text, fresh = _read(path), _render(config, kind, archived)
+        for name in ("head", "script"):
+            block = _region(name).search(fresh)[0]
+            text, n = _region(name).subn(lambda _m: block, text, count=1)
+            if not n:
+                raise click.ClickException(f"{path.name} lost its las:{name} markers — restore them from {TEMPLATE}.")
+        if text != _read(path):
+            _write(path, text)
+
+
+def _exclude_from_git(folder: Path) -> None:
+    """Cards are for the human at this screen: keep them out of the repo, without touching its .gitignore."""
+    try:
+        run = subprocess.run(["git", "-C", str(folder), "rev-parse", "--git-path", "info/exclude"], capture_output=True, text=True)
+    except OSError:  # no git on this machine
+        return
+    if run.returncode:
+        return
+    exclude = folder / run.stdout.strip()
+    text = _read(exclude) if exclude.exists() else ""
+    missing = [p for p in (PAGE, ARCHIVE, FILES + "/") if p not in text.splitlines()]
+    if missing:
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        _write(exclude, text + ("" if not text or text.endswith("\n") else "\n") + "\n".join(missing) + "\n")
+
+
+def _ensure() -> tuple[Path, dict, bool]:
+    folder, config = _agent()
+    created = not (folder / PAGE).exists()
+    if created:
+        _exclude_from_git(folder)
+        _write(folder / PAGE, _render(config, "page", 0))
+    _sync(folder, config)
+    return folder, config, created
+
+
+def _cards(text: str) -> list[dict]:
+    out = []
+    for m in _CARD.finditer(text):
+        block = m[0]
+        attr = {k: (re.search(rf'data-{k}="([^"]*)"', block) or [None, ""])[1] for k in ("created", "updated")}
+        title = re.search(r"<h2[^>]*>(.*?)</h2>", block, re.S)
+        start = text.count("\n", 0, m.start()) + 1
+        out.append({"id": m["id"], "block": block, **attr, "start": start, "end": start + block.count("\n") - 1,
+                    "title": html.unescape(re.sub(r"<[^>]+>", "", title[1])).strip() if title else m["id"]})
+    return out
+
+
+def _find(path: Path, card_id: str) -> dict | None:
+    return next((c for c in _cards(_read(path)) if c["id"] == card_id), None) if path.exists() else None
+
+
+def _insert(text: str, block: str) -> str:
+    """By creation date, newest first: a restored card goes back to its place."""
+    created = re.search(r'data-created="([^"]*)"', block)[1]
+    for c in _cards(text):
+        if datetime.fromisoformat(c["created"]) <= datetime.fromisoformat(created):
+            return text.replace(c["block"], block + c["block"], 1)
+    cards = _cards(text)
+    if cards:
+        return text.replace(cards[-1]["block"], cards[-1]["block"] + block, 1)
+    at = text.index("\n", text.index(CARDS_MARK)) + 1
+    return text[:at] + block + text[at:]
+
+
+def _move(card: dict, source: Path, target: Path) -> None:
+    _write(target, _insert(_read(target), card["block"]))   # written there before it leaves here
+    _write(source, _read(source).replace(card["block"], "", 1))
+
+
+def _where(path: Path, card: dict) -> str:
+    return f"{path}:{card['start']}-{card['end']}"
+
+
+def _open(path: Path, card_id: str = "") -> None:
+    webbrowser.open(path.as_uri() + (f"#{card_id}" if card_id else ""))
+
+
+@click.group("page", invoke_without_command=True)
+@click.option("--no-open", is_flag=True, help="Create or refresh it without opening the browser.")
+@click.pass_context
+def page(ctx, no_open):
+    """This agent's visual page (las-page.html): create it, take the widget's color, open it.
+
+    \b
+      las page                        create if missing, then open it
+      las page list                   the cards: id, dates, where each one is
+      las page card ID "Title"        the card about ID: found, brought back from the archive, or created
+      las page done ID [--open]       after editing: check it, date it, tell the open tab
+      las page archive ID             put a card away (las page card ID brings it back)
+    """
+    if ctx.invoked_subcommand:
+        return
+    folder, _config, created = _ensure()
+    click.echo(folder / PAGE)
+    if created:
+        click.echo("Created. Now fill the welcome slide: the goals list (3 or 4 <li>) between <!-- cover: and <!-- /cover -->.")
+    if not no_open:
+        _open(folder / PAGE)
+
+
+@page.command("list")
+def list_cards():
+    """Every card: id, created, updated, file:lines, title."""
+    folder, _config, _ = _ensure()
+    for name in (PAGE, ARCHIVE):
+        path = folder / name
+        for c in _cards(_read(path)) if path.exists() else []:
+            click.echo(f"{c['id']}  created {c['created'][:10]}  updated {c['updated'][:10]}  {_where(path, c)}  {c['title']}")
+
+
+@page.command("card")
+@click.argument("card_id", metavar="ID")
+@click.argument("title", required=False)
+def card_cmd(card_id, title):
+    """The card about one subject. One subject, one card, for good: an existing ID is never duplicated."""
+    if not _ID.fullmatch(card_id):
+        raise click.ClickException("ID must be lowercase words joined by hyphens, e.g. mic-routing.")
+    folder, config, _ = _ensure()
+    path, archive = folder / PAGE, folder / ARCHIVE
+    found, put_away = _find(path, card_id), _find(archive, card_id)
+    if found:
+        click.echo(f"Exists — edit it in place: {_where(path, found)}")
+    elif put_away:
+        _move(put_away, archive, path)
+        _sync(folder, config)
+        click.echo(f"Back from the archive — edit it in place: {_where(path, _find(path, card_id))}")
+    elif not title:
+        raise click.ClickException(f'no card "{card_id}" — give it a title to create it, or see `las page list`.')
+    else:
+        now = _now()
+        block = (f'<!-- card:{card_id} -->\n<article class="card" id="{card_id}" data-created="{now}" data-updated="{now}">\n'
+                 f'<header>\n<h2>{html.escape(title)}</h2>\n<p class="lead"></p>\n</header>\n'
+                 f'<div class="body">\n{TODO}\n</div>\n</article>\n<!-- /card:{card_id} -->\n')
+        _write(path, _insert(_read(path), block))
+        click.echo(f"Created: {_where(path, _find(path, card_id))}")
+    click.echo(f"When it is written: las page done {card_id}")
+
+
+@page.command("done")
+@click.argument("card_id", metavar="ID")
+@click.option("--open", "open_it", is_flag=True, help="Also open the page at this card (the human has no tab open yet).")
+def done(card_id, open_it):
+    """Finish an edit: check the card, date it, and let the open tab know."""
+    folder, _config, _ = _ensure()
+    path = folder / PAGE
+    card = _find(path, card_id)
+    if not card:
+        raise click.ClickException(f'no card "{card_id}" on the page — see `las page list`.')
+    problems = []
+    if TODO in card["block"]:
+        problems.append("it is still empty")
+    if '<p class="lead"></p>' in card["block"]:
+        problems.append("the lead (the answer in one sentence) is empty")
+    for ref in re.findall(rf"""["'(]({FILES}/[^"'()?#]+)""", card["block"]):
+        if not (folder / html.unescape(ref)).exists():
+            problems.append(f"missing file {ref}")
+    if problems:
+        raise click.ClickException(f"{card_id}: " + "; ".join(problems))
+    now = _now()
+    block = re.sub(r'data-updated="[^"]*"', f'data-updated="{now}"', card["block"], count=1)
+    _write(path, _read(path).replace(card["block"], block, 1))
+    (folder / FILES).mkdir(exist_ok=True)
+    stamp = {"at": datetime.now().timestamp(), "id": card_id, "title": card["title"]}
+    _write(folder / FILES / "stamp.js", f"lasStamp({json.dumps(stamp)})\n")
+    click.echo(f"{card['title']}: {path.as_uri()}#{card_id}")
+    if open_it:
+        _open(path, card_id)
+
+
+@page.command("archive")
+@click.argument("card_id", metavar="ID")
+def archive_cmd(card_id):
+    """Put a card away in las-page-archive.html. `las page card ID` brings it back."""
+    folder, config, _ = _ensure()
+    path, archive = folder / PAGE, folder / ARCHIVE
+    card = _find(path, card_id)
+    if not card:
+        raise click.ClickException(f'no card "{card_id}" on the page — see `las page list`.')
+    if not archive.exists():
+        _write(archive, _render(config, "archive", 0))
+    _move(card, path, archive)
+    _sync(folder, config)
+    click.echo(f"Archived: {card['title']} → {archive}")

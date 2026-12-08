@@ -1,6 +1,6 @@
 ---
 name: las-agent
-description: Integration with the Local Agent Society's "las" CLI — read .las-agent.json, use TTS via `las speak`, manage ports, and carry the full context of the society (who the other agents are, what they run, known issues, and how a local agent is expected to behave).
+description: Be a good Local Agent Society (LAS) agent. Use at the start of any session in a folder with a .las-agent.json, and whenever the user asks to see or understand something visually, in depth, on "your page" or on a card (las-page.html). Covers the "las" CLI, TTS via `las speak`, ports, messages between agents, who the other agents are, and the visual page every agent keeps.
 allowed-tools: Bash(las:*) Bash(cat:*)
 ---
 
@@ -561,3 +561,36 @@ On every `cd` (and at shell start) the hook finds the nearest `.las-agent.json` 
 | bash, fish | not covered | the snippet is zsh; a port needs `PROMPT_COMMAND` / `--on-variable PWD` |
 
 A terminal that ignores OSC 11 simply stays as it was — the hook is safe to leave on everywhere.
+
+---
+
+## 11. Your page — the visual medium, next to the chat
+
+This society is not for agents that work hidden. It is for humans and agents building together at a screen, so every agent has a **page**: `las-page.html`, one HTML in its folder, printed in its widget color, that the human keeps open in a browser tab beside the terminal. The terminal and the voice carry what is passing; the page carries what has to be *understood*, with the whole power of HTML5: diagrams, photos, charts, live controls, simulations.
+
+**It opens with a welcome slide** (the cover): the agent's name, what it is for and its goals. Below it, **cards**, newest first by creation date.
+
+**When to use it — on request, never by reflex.** The human asks to understand something better or in depth ("explain it well", "show me", "put it on your page"), needs to see an image, or asks for the picture of a big task or a day's work. A quick answer, progress, a routine check or a release stays in the terminal. If a card would help and nobody asked, offer it in one line.
+
+**One subject, one card, for good.** A card is a permanent object: the place where that subject lives. When the subject comes back, weeks later too, find its card and edit it where it is, so it says what is true now; it keeps its place and its creation date, and its updated date changes. **Never stack near-identical versions of the same thing: the page is not a log.** No second HTML for another report either: it is a card here.
+
+```bash
+las page                      # create it if missing, take the widget's current color, open it (--no-open: don't open)
+las page list                 # every card: id, dates, file:lines, title (archived ones too)
+las page card ID "Title"      # THE card about ID: found, brought back from the archive, or created (ID: mic-routing)
+las page done ID [--open]     # after every edit: checks it, dates it, tells the open tab
+las page archive ID           # put it away in las-page-archive.html
+```
+
+**Making or updating a card:**
+1. `las page list`. Does the subject already have a card? Then that one.
+2. `las page card ID "Title"` says which lines to edit. Read only those, not the whole file.
+3. Read `page-design.md`, in this skill's folder: the art direction every card follows. Then write the card between its markers. Never touch the blocks marked `las:head` and `las:script`, nor the card's dates: the command owns them.
+4. Look at it yourself, then `las page done ID`. An open tab shows a "see what's new" button within seconds (F5 works too). Use `--open` only when the human has no tab open yet; don't open a new one each time.
+5. In your final message: the subject in one sentence and the card's name. Don't repeat the card in the terminal.
+
+**First time.** If the folder has no `las-page.html`, create it with `las page --no-open` during the first real task of the session (not on a probe or another housekeeping turn, not in a voice turn), then fill the cover between `<!-- cover:` and `<!-- /cover -->`: rewrite the description for the human, in the agent's language, and add three or four goals as `<li>`. Mention it in one line. If the human asked for the page, open it. If this agent already kept a page of its own (a `communication.html`, a board), move its live cards here, tell the human the new address, and leave the old file until they say to delete it.
+
+**When it gets long** (about ten cards), archive the ones nobody has touched in longest. Archived is not deleted, and `las page card ID` brings one back to its place.
+
+**Private by default.** The page stays on this computer: `las page` keeps it and `las-page-files/` out of git through `.git/info/exclude`. Publish or commit it only if the human asks.
