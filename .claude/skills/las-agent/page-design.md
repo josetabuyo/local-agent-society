@@ -53,6 +53,7 @@ SVG classes: `box` (quiet shape), `key` (solid in the agent's ink) with `on-key`
 - **Images and data** go in `communication-files/`, referenced with that relative path, with `alt`. The page opens as `file://`: `fetch()` of a local file fails, so embed data in the script. Shrink images to about 2000px wide.
 - **Libraries** only when a card truly needs one (three.js for 3D), pinned to a version from a CDN. The rest of the card must still make sense without it.
 - **Nothing secret.** No keys, passwords or tokens, even in a screenshot.
+- **Copy buttons come with the page** — don't build your own. Every block of a card body gets a copy icon in its corner (text blocks show it on hover), the card header copies the whole card, and each table copies whole, by row and by column, as a markdown table that starts with `[Agent — Card title]`, ready to paste into a terminal. So write tables as real `<table>` with a `<th>` header row (columns are copied by their header name, with the first column as the row key) and one fact per cell. A `<pre>` copies its bare text, so a command can be pasted and run. Put `data-nocopy` on a block that has nothing worth copying (a control panel, an animation).
 
 ## The words
 

@@ -580,6 +580,7 @@ las page list                 # every card: id, dates, file:lines, title (archiv
 las page card ID "Title"      # THE card about ID: found, brought back from the archive, or created (ID: mic-routing)
 las page done ID [--open]     # after every edit: checks it, dates it, tells the open tab
 las page archive ID           # put it away in communication-archive.html
+las page sync [--all]         # give existing pages the current look and script (las update runs --all)
 ```
 
 **Making or updating a card:**
@@ -590,6 +591,8 @@ las page archive ID           # put it away in communication-archive.html
 5. In your final message: the subject in one sentence and the card's name. Don't repeat the card in the terminal.
 
 **First time.** If the folder has no `communication.html`, create it with `las page --no-open` during the first real task of the session (not on a probe or another housekeeping turn, not in a voice turn), then fill the cover between `<!-- cover:` and `<!-- /cover -->`: rewrite the description for the human, in the agent's language, and add three or four goals as `<li>`. Mention it in one line. If the human asked for the page, open it. If this agent already kept a page of its own (a `private/communication.html`, a board), move its live cards here, tell the human the new address, and leave the old file until they say to delete it.
+
+**Copy is built in.** Every block, table, row, column and the whole card has a copy button that puts its text on the clipboard with a `[Agent — Card title]` reference, so the human can paste it into any terminal to point at exactly that. Write tables with a `<th>` header row so this works (page-design.md).
 
 **When it gets long** (about ten cards), archive the ones nobody has touched in longest. Archived is not deleted, and `las page card ID` brings one back to its place.
 

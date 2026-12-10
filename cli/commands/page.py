@@ -200,6 +200,7 @@ def page(ctx, no_open):
       las page card ID "Title"        the card about ID: found, brought back from the archive, or created
       las page done ID [--open]       after editing: check it, date it, tell the open tab
       las page archive ID             put a card away (las page card ID brings it back)
+      las page sync [--all]           give existing pages the current look (las update does --all)
     """
     if ctx.invoked_subcommand:
         return
@@ -294,3 +295,42 @@ def archive_cmd(card_id):
     _move(card, path, archive)
     _sync(folder, config)
     click.echo(f"Archived: {card['title']} → {archive}")
+
+
+def sync_folder(folder: Path) -> str:
+    """Give an existing page today's look; never create one. Returns what happened, for a report."""
+    folder = Path(folder)
+    config_file = agent_config_path(folder)
+    if not config_file:
+        return "no agent"
+    _rename_old(folder)
+    page_file = folder / PAGE
+    if not page_file.exists():
+        return "no page"
+    if "<!-- las:head " not in _read(page_file):
+        return "made by hand, left alone"
+    before = _read(page_file)
+    _sync(folder, json.loads(config_file.read_text(encoding="utf-8")))
+    return "updated" if _read(page_file) != before else "up to date"
+
+
+@page.command("sync")
+@click.option("--all", "every", is_flag=True, help="Every registered agent on this machine that has a page.")
+def sync_cmd(every):
+    """Bring existing pages to the current look and script (`las update` runs it with --all). Never creates a page."""
+    if not every:
+        folder, _config = _agent()
+        click.echo(f"{folder.name}: {sync_folder(folder)}")
+        return
+    from cli import api
+    registry = api.get("/agents") or {}
+    for name in sorted(registry):
+        path = registry[name].get("path")
+        if not path:
+            continue
+        try:
+            what = sync_folder(Path(path))
+        except click.ClickException as exc:
+            what = exc.message
+        if what not in ("no page", "no agent"):
+            click.echo(f"  {name}: {what}")

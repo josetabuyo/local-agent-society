@@ -103,6 +103,25 @@ button, input, select { font: 600 17px/1.2 var(--display); accent-color: var(--a
 button { background: var(--agent); color: var(--on-agent); border: 0; padding: 12px 18px; cursor: pointer; }
 input[type=range] { width: 100%; }
 
+/* ── copy: every block, card, table, row and column goes to the clipboard as plain text, for a terminal ── */
+.card > header, .copyable { position: relative; }
+button.copy { all: unset; box-sizing: border-box; position: absolute; top: 6px; right: 6px; z-index: 2; display: grid; place-items: center; width: 30px; height: 30px;
+  cursor: pointer; border-radius: 6px; color: var(--ink-2) !important; background: var(--sheet) !important; opacity: .4; transition: opacity .15s; }
+button.copy svg { width: 16px; height: 16px; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+button.copy:hover, button.copy:focus-visible, button.copy.done { opacity: 1; color: var(--accent) !important; }
+button.copy:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+button.copy.done { color: var(--ok) !important; }
+.card > header > button.copy { top: 12px; right: 12px; color: var(--on-agent) !important; background: transparent !important; opacity: .7; }
+:is(p, h3, h4, ul, ol).copyable:not(:hover, :focus-within) > button.copy:not(.done) { opacity: 0; }   /* text only shows it on hover */
+.panel.copyable > button.copy, pre.copyable > button.copy, figure.copyable > button.copy { background: var(--tint) !important; }
+/* tables: a narrow rail at the right edge — the table's button on the header row, one per row below; one per column in the header */
+table.copy-table tr > :last-child { position: relative; padding-right: 40px; }
+table.copy-table td > button.copy, table.copy-table th > button.copy:not(.col) { top: 6px; right: 4px; width: 28px; height: 28px; }
+table.copy-table tr:not(:hover, :focus-within) > :last-child > button.row:not(.done) { opacity: 0; }
+table.copy-table th > button.col { position: static; display: inline-grid; vertical-align: -6px; width: 24px; height: 24px; margin-left: 2px; background: transparent !important; }
+table.copy-table:not(:hover, :focus-within) th > button.col:not(.done) { opacity: 0; }
+@media (hover: none) { button.copy, button.copy.row, button.copy.col { opacity: .55 !important; } }
+
 .news { position: fixed; right: 20px; bottom: 20px; z-index: 9; max-width: min(420px, calc(100vw - 40px)); text-align: left; padding: 16px 20px; box-shadow: 0 0 0 3px var(--sheet); }
 @media (max-width: 800px) { body { font-size: 18px; } .body > :is(.half, .third, .two-thirds) { grid-column: 1 / -1; } .body > .quarter { grid-column: span 6; } }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; } }
@@ -185,6 +204,72 @@ input[type=range] { width: 100%; }
     layout(); document.fonts.ready.then(layout); addEventListener('resize', layout);
     new IntersectionObserver(e => { seen = e[0].isIntersecting; }).observe(cover);
     if (!still) requestAnimationFrame(loop);
+  }
+
+  // Copy: a button on every block, on the card, on each table, row and column. What lands on the clipboard is the
+  // text being read, with the card it came from, ready to paste into a terminal. data-nocopy opts a block out.
+  const agentName = head.textContent.trim();
+  const icon = d => `<svg viewBox="0 0 16 16" aria-hidden="true">${d}</svg>`;
+  const COPY = icon('<rect x="5.5" y="5.5" width="8.5" height="8.5" rx="1.5"/><path d="M10.5 3.5V3A1.5 1.5 0 0 0 9 1.5H3A1.5 1.5 0 0 0 1.5 3v6A1.5 1.5 0 0 0 3 10.5h.5"/>');
+  const DONE = icon('<path d="M3 8.5l3.2 3L13 4.5"/>');
+  const clip = async text => {
+    try { await navigator.clipboard.writeText(text); return; } catch {}
+    const t = document.body.appendChild(make('textarea', { value: text })); t.select(); document.execCommand('copy'); t.remove();
+  };
+  const button = (label, get, cls = '') => {
+    const b = make('button', { type: 'button', className: 'copy ' + cls, title: label, innerHTML: COPY });
+    b.setAttribute('aria-label', label);
+    b.onclick = async e => {
+      e.preventDefault(); e.stopPropagation();
+      await clip(get());
+      b.classList.add('done'); b.innerHTML = DONE; b.title = es ? 'Copiado' : 'Copied';
+      clearTimeout(b.t); b.t = setTimeout(() => { b.classList.remove('done'); b.innerHTML = COPY; b.title = label; }, 1400);
+    };
+    return b;
+  };
+  const read = el => (el.innerText || el.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+  const cell = c => read(c).replace(/\s*\n\s*/g, ' ').replace(/\|/g, '\\|');
+  const tables = new WeakMap();   // table → its markdown
+  const md = rows => rows.map((r, i) => '| ' + r.join(' | ') + ' |' + (i === 0 && rows.length > 1 ? '\n|' + r.map(() => ' --- |').join('') : '')).join('\n');
+  // A block as text: tables as markdown, numbered steps with their numbers, the rest as read.
+  const text = b => {
+    const t = b.matches('table') ? b : b.querySelector('table');
+    if (t && tables.has(t) && read(b) === read(t)) return tables.get(t)();
+    if (b.matches('ol')) return [...b.querySelectorAll(':scope > li')].map((li, i) => `${i + 1}. ${read(li)}`).join('\n');
+    return read(b);
+  };
+  for (const c of cards) {
+    const title = $('h2', c)?.textContent.trim() || c.id, ref = `[${agentName} — ${title}]\n`;
+    const h = $(':scope > header', c), body = $(':scope > .body', c);
+    if (h && !c.hasAttribute('data-nocopy')) h.append(button(es ? 'Copiar la tarjeta entera' : 'Copy the whole card', () => {
+      const lead = $('.lead', h);
+      return ref + [lead && read(lead), ...(body ? [...body.children].filter(b => !b.matches('script, style, [hidden]')).map(text) : [])].filter(Boolean).join('\n\n');
+    }));
+    if (!body) continue;
+    for (const t of body.querySelectorAll('table')) {
+      if (t.closest('[data-nocopy]')) continue;
+      const rows = [...t.rows], top = rows.findIndex(r => r.cells.length && [...r.cells].every(x => x.tagName === 'TH'));
+      const heads = top >= 0 ? [...rows[top].cells] : [], grid = rows.map(r => [...r.cells].map(cell));
+      t.classList.add('copy-table'); tables.set(t, () => md(grid));
+      const rail = top >= 0 ? rows[top] : rows[0];
+      rail?.lastElementChild?.append(button(es ? 'Copiar la tabla' : 'Copy the table', () => ref + md(grid)));
+      rows.forEach((r, i) => {
+        if (r === rail || !r.cells.length) return;
+        r.lastElementChild.append(button(es ? 'Copiar esta fila' : 'Copy this row', () => ref + md(top >= 0 ? [grid[top], grid[i]] : [grid[i]]), 'row'));
+      });
+      heads.forEach((th, k) => th.insertBefore(button((es ? 'Copiar la columna ' : 'Copy the column ') + cell(th), () => {
+        const col = grid.filter((_, i) => i !== top).map(r => k ? [r[0] ?? '', r[k] ?? ''] : [r[k] ?? '']);
+        return ref + md([k ? [grid[top][0], grid[top][k]] : [grid[top][k]], ...col]);
+      }, 'col'), th.lastElementChild?.classList.contains('copy') ? th.lastElementChild : null));
+    }
+    for (const b of body.children) {
+      if (b.matches('script, style, table, .table, [data-nocopy], [hidden]') || (b.matches('div') && b.children.length === 1 && b.firstElementChild.matches('table'))) continue;
+      b.classList.add('copyable');
+      const code = b.matches('pre');
+      b.append(button(es ? 'Copiar este bloque' : 'Copy this block', () => {
+        return code ? b.innerText.trim() : ref + text(b);
+      }));
+    }
   }
 
   // `las page done` rewrites communication-files/stamp.js. An open tab offers the news; nothing moves until you click.

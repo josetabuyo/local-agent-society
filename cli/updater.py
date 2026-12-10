@@ -340,6 +340,8 @@ def phase_install(old: str, log_path: Path) -> int:
     las = shutil.which("las") or "las"
     if not Step("Normalizing agent configs", log).run([las, "agent", "normalize", "--all"]):
         print(f"      {yellow('⚠️  las agent normalize --all failed — run it by hand')}")
+    # Every agent's communication.html gets the current look and script (copy buttons, …); none is created.
+    Step("Refreshing the agents' pages", log).run([las, "page", "sync", "--all"])
     # The end-of-turn hooks (cli/turn_hook.py): every agent speaks its closing report.
     Step("Installing the end-of-turn hooks", log).run([las, "hook", "install"])
     log.close()

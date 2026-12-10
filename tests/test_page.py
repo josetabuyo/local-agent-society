@@ -137,3 +137,25 @@ def test_only_the_agents_own_page_is_ignored_by_git(agent):
     (agent / "docs" / mod.PAGE).write_text("a page of the repo")
     status = subprocess.run(["git", "status", "--porcelain", "-uall"], capture_output=True, text=True, cwd=agent).stdout
     assert f"docs/{mod.PAGE}" in status and f"?? {mod.PAGE}" not in status
+
+
+def test_every_page_ships_the_copy_buttons(agent):
+    las("--no-open")
+    page = html_of(agent)
+    for piece in ("button.copy", "copy-table", "navigator.clipboard.writeText", "Copiar esta fila", "data-nocopy"):
+        assert piece in page, piece
+
+
+def test_sync_gives_an_old_page_the_new_script_and_never_creates_one(agent, tmp_path_factory):
+    write_card(agent, "uno", "<p>mío</p>")
+    old = re.sub(r"<!-- las:script .*?<!-- /las:script -->", "<!-- las:script old --><script></script><!-- /las:script -->", html_of(agent), flags=re.S)
+    (agent / mod.PAGE).write_text(old, encoding="utf-8")
+    assert mod.sync_folder(agent) == "updated"
+    assert "button.copy" in html_of(agent) and "<p>mío</p>" in html_of(agent)
+    assert mod.sync_folder(agent) == "up to date"
+    bare = tmp_path_factory.mktemp("bare")
+    (bare / ".las-agent.json").write_text('{"name": "Bare"}', encoding="utf-8")
+    assert mod.sync_folder(bare) == "no page" and not (bare / mod.PAGE).exists()
+    (bare / mod.PAGE).write_text("<html>mine</html>", encoding="utf-8")
+    assert mod.sync_folder(bare) == "made by hand, left alone"
+    assert html_of(bare) == "<html>mine</html>"
