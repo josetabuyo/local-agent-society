@@ -25,20 +25,44 @@ $ProgressPreference = "SilentlyContinue"
 # ── bootstrap: run from `irm | iex`, there is no checkout yet ────────────────
 if (-not $PSScriptRoot) {
     function Refresh-Path0 { $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User") }
-    if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
-        Write-Host "Installing Git..."
-        $rel = Invoke-RestMethod https://api.github.com/repos/git-for-windows/git/releases/latest
-        $asset = $rel.assets | Where-Object name -like "Git-*-64-bit.exe" | Select-Object -First 1
-        $dest = Join-Path $env:TEMP "git-setup.exe"
-        Invoke-WebRequest $asset.browser_download_url -OutFile $dest
-        Start-Process $dest -ArgumentList "/VERYSILENT /NORESTART /NOCANCEL /SP- /CURRENTUSER" -Wait
+    # Git may be installed but not on this window's PATH yet: look where its installers put it.
+    function Find-Git {
         Refresh-Path0
+        if (Get-Command git -ErrorAction SilentlyContinue) { return $true }
+        foreach ($d in @("$env:LOCALAPPDATA\Programs\Git\cmd", "$env:ProgramFiles\Git\cmd", "${env:ProgramFiles(x86)}\Git\cmd")) {
+            if (Test-Path (Join-Path $d "git.exe")) { $env:Path = "$d;$env:Path"; return $true }
+        }
+        return $false
+    }
+    if (-not (Find-Git)) {
+        Write-Host "Installing Git..."
+        if (Get-Command winget -ErrorAction SilentlyContinue) {
+            winget install --id Git.Git -e --silent --scope user --accept-package-agreements --accept-source-agreements | Out-Host
+        }
+        if (-not (Find-Git)) {
+            $rel = Invoke-RestMethod https://api.github.com/repos/git-for-windows/git/releases/latest
+            $asset = $rel.assets | Where-Object name -like "Git-*-64-bit.exe" | Select-Object -First 1
+            $dest = Join-Path $env:TEMP "git-setup.exe"
+            Invoke-WebRequest $asset.browser_download_url -OutFile $dest
+            Start-Process $dest -ArgumentList "/VERYSILENT /NORESTART /NOCANCEL /SP- /CURRENTUSER" -Wait
+            # The installer may still be finishing in a child process: give it up to a minute.
+            for ($n = 0; $n -lt 30 -and -not (Find-Git); $n++) { Start-Sleep 2 }
+        }
+        if (-not (Find-Git)) {
+            Write-Host "ERROR: Git could not be installed. Install it from https://git-scm.com/download/win," -ForegroundColor Red
+            Write-Host "then close this window, open a new PowerShell and run the same line again." -ForegroundColor Red
+            return
+        }
     }
     $dev = Join-Path $env:USERPROFILE "Development"
     $clone = Join-Path $dev "local-agent-society"
     New-Item -ItemType Directory -Force $dev | Out-Null
     if (Test-Path (Join-Path $clone ".git")) { git -C $clone pull -q --no-rebase --no-edit }
     else { git clone -q https://github.com/josetabuyo/local-agent-society.git $clone }
+    if (-not (Test-Path (Join-Path $clone "install.ps1"))) {
+        Write-Host "ERROR: could not download Local Agent Society into $clone (see the git error above)." -ForegroundColor Red
+        return
+    }
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $clone "install.ps1") @args
     return
 }
