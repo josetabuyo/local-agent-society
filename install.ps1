@@ -77,8 +77,13 @@ $env:PYTHONUTF8 = "1"
 function Step($n, $text) { Write-Host "[ $n ] $text" }
 function Check($what) { if ($LASTEXITCODE -ne 0) { Write-Host "ERROR: $what failed (exit $LASTEXITCODE)"; exit 1 } }
 function Have($cmd) { [bool](Get-Command $cmd -ErrorAction SilentlyContinue) }
+# Rebuilt from the registry after every installer; Git's own folders are added by hand, because a
+# per-user Git install does not always reach the registry's Path (Joel, 2026-12-11).
 function Refresh-Path {
     $env:Path = [Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [Environment]::GetEnvironmentVariable("Path", "User")
+    foreach ($d in @("$env:LOCALAPPDATA\Programs\Git\cmd", "$env:ProgramFiles\Git\cmd", "${env:ProgramFiles(x86)}\Git\cmd")) {
+        if ((Test-Path (Join-Path $d "git.exe")) -and ($env:Path -notlike "*$d*")) { $env:Path = "$env:Path;$d" }
+    }
 }
 function Install-From($url, $file, $arguments) {
     $dest = Join-Path $env:TEMP $file
@@ -97,6 +102,7 @@ Write-Host "  Directory : $Repo"
 
 # ── 0. Prerequisites: Git, Python 3.12, Node >= 22.12 ─────────────────────────
 Step "0/8" "Prerequisites"
+Refresh-Path
 if (-not (Have git)) {
     $rel = Invoke-RestMethod https://api.github.com/repos/git-for-windows/git/releases/latest
     $asset = $rel.assets | Where-Object name -like "Git-*-64-bit.exe" | Select-Object -First 1
@@ -116,12 +122,14 @@ if (-not (Node-Ok)) {
         Refresh-Path
     }
 }
+if (-not (Have git)) { Write-Host "ERROR: Git is not installed. Install it from https://git-scm.com/download/win, open a new PowerShell and run the same line again."; exit 1 }
 Write-Host "         git $(git --version) | python $(py -3.12 --version) | node $(node --version)"
 
 # ── 1. vortexia (sibling repo, the message broker) ────────────────────────────
 Step "1/8" "vortexia"
 if (-not (Test-Path (Join-Path $Vortexia ".git"))) {
     git clone -q https://github.com/haciendo/vortexia.git $Vortexia
+    Check "git clone (vortexia)"
 } elseif ($Update) {
     # npm rewrites package-lock.json on install; a checkout with that change
     # (or line-ending noise) refuses to pull. Nothing here is edited by hand.
