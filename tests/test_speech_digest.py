@@ -41,3 +41,8 @@ def test_defaults_merge_as_soon_as_a_second_clip_arrives():
     assert d.DEFAULTS == {"summarize_after": 2, "summarize_wait_s": 0}
     assert d.due(q(("A", "hola", 5), ("A", "procesando", 5)), now=5, **{"after": 2, "wait_s": 0}) == {"A": [0, 1]}
     assert d.due(q(("A", "hola", 5)), now=5, after=2, wait_s=0) == {}
+
+
+def test_the_request_says_speak_it_at_once_never_ask():
+    text = d.request_text("Robo", ["uno", "dos"], 0)
+    assert "the moment it is written" in text and "Never ask the user whether to speak it" in text

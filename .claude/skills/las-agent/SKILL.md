@@ -146,6 +146,8 @@ The old `voice` key (a macOS `say` name: Paulina, Samantha, Jorge…) is retired
 
 **Nothing speaks over the mic.** While any widget records a dictation, every LAS voice waits: the clip playing pauses and resumes after, queued ones hold (`POST /queue/hold`, the widget's mic gate). Your `las speak` is never lost, just delayed — don't retry it or work around the wait.
 
+**Your voice messages piled up — `[speech queue]`.** When your own voice messages wait unplayed (the human was dictating, other agents were speaking), the backend takes them off the queue and sends you one `[speech queue] …` message listing them. Write ONE spoken message that sums them up as things stand now, and `las speak` it **the moment it is ready — never ask the human whether to speak it, never wait for a go-ahead**. The voice is how the human hears before reading; a question in its place defeats it. If that message ends up waiting too, it comes back to you merged with whatever came after, and you do the same again. No reply to the request, no closing report: the `las speak` is the whole turn.
+
 **Golden rule:** whatever text you pass to `las speak` must always be in the agent's `locale`. `es-*` → Spanish, `en-*` → English. Even if the user writes to you in another language, the TTS goes out in the agent's language.
 
 ### Closing report — the opening of your final message, written for the ear (mandatory)

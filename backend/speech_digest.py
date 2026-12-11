@@ -68,6 +68,8 @@ def request_text(name: str, texts: list[str], wait_s: float) -> str:
         "and will NOT be spoken. Replace them with ONE spoken message that summarizes them coherently, "
         "in your own language: where things stand NOW — if something was turned on and then off, "
         "say only how it ended up. It may run longer than one message, but it must stand on its own, "
-        f"with a clear start and end. Send it with `las speak \"...\" --name {name}` and nothing else "
-        "(no reply to this message). Your queued messages, oldest first:\n" + lines
+        f"with a clear start and end. Send it with `las speak \"...\" --name {name}` the moment it is written "
+        "and nothing else (no reply to this message). Never ask the user whether to speak it: the voice is how "
+        "they hear before they read. If it piles up again, it comes back merged with the next ones; that is "
+        "expected. Your queued messages, oldest first:\n" + lines
     )
