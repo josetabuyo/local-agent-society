@@ -7,11 +7,20 @@ from pathlib import Path
 from cli import turn_hook as th
 
 
-def agent_dir(tmp_path, locale="es-MX"):
+def agent_dir(tmp_path, locale="es-MX", **more):
     d = tmp_path / "Alpha"
     d.mkdir()
-    (d / ".las-agent.json").write_text(json.dumps({"name": "Alpha", "locale": locale}))
+    (d / ".las-agent.json").write_text(json.dumps({"name": "Alpha", "locale": locale, **more}))
     return d
+
+
+def stale_page(d, at=1_700_000_000):
+    """A communication.html saved before the turn's prompt (the transcripts here start at 2026-11-27 10:05; 2023 by default)."""
+    import os
+    f = d / "communication.html"
+    f.write_text("<html></html>")
+    os.utime(f, (at, at))
+    return f
 
 
 def transcript(tmp_path, prompt):
@@ -232,3 +241,77 @@ def test_shell_init_installs_one_line_per_powershell_profile_and_keeps_the_rest(
     lines = prof.read_text().splitlines()
     assert lines[0] == "Set-Alias ll ls" and sum(l.endswith(si.MARKER) for l in lines) == 1
     assert "las-shell-init.ps1" in lines[-1]
+
+
+# ── the live page ─────────────────────────────────────────────────────────────
+
+def test_a_live_page_left_untouched_holds_the_stop_once_then_the_report_is_spoken(tmp_path):
+    d = agent_dir(tmp_path, live_page=True)
+    stale_page(d)
+    p = {"cwd": str(d), "transcript_path": str(transcript(tmp_path, "fix the bug")), "last_assistant_message": "Arreglado el bug.\n\nDetalle."}
+    spoken = []
+    got = th.claude_stop(p, fetch=chat("message"), speak_post=spoken.append)
+    assert got["decision"] == "block" and got["reason"].startswith(th.LIVE_MARK)
+    assert "estado" in got["reason"] and 'class=\"now\"' in got["reason"] and 'class=\"icon\"' in got["reason"]
+    # the report is spoken FIRST, from the work's own words — the human never hears about the page
+    assert spoken == [{"text": "Reportando: Arreglado el bug. Alpha.", "name": "Alpha"}]
+    assert "ALREADY spoken" in got["reason"] and "say nothing about the page" in got["reason"] and "las speak" not in got["reason"]
+    # the continued turn: never held again, and its words are never spoken
+    assert th.claude_stop({**p, "stop_hook_active": True, "last_assistant_message": "Página al día."},
+                          fetch=chat("message"), speak_post=spoken.append) is None
+    assert th.claude_stop({**p, "stop_hook_active": True, "last_assistant_message": ""}, fetch=chat("message"), speak_post=spoken.append) is None
+    assert len(spoken) == 1
+    # no words to report from: the page is not asked for; the old one-time report nudge instead
+    assert th.claude_stop({**p, "last_assistant_message": ""}, fetch=chat("message"))["reason"].startswith(th.NUDGE_MARK)
+
+
+def test_a_page_saved_during_the_turn_or_missing_is_not_asked_for(tmp_path):
+    d = agent_dir(tmp_path, live_page=True)
+    p = {"cwd": str(d), "transcript_path": str(transcript(tmp_path, "fix the bug")), "last_assistant_message": "Listo."}
+    spoken = []
+    assert th.claude_stop(p, fetch=chat("message"), speak_post=spoken.append) is None, "no page at all: nothing to keep"
+    (d / "communication.html").write_text("<html>fresh</html>")   # saved now: after the 2026-11-27 prompt
+    assert th.claude_stop(p, fetch=chat("message"), speak_post=spoken.append) is None
+    assert len(spoken) == 2, "the report is spoken as always"
+
+
+def test_the_machines_switch_counts_unless_the_agent_decided(tmp_path, monkeypatch):
+    from cli import society
+    settings = tmp_path / "settings.json"
+    monkeypatch.setattr(society, "SETTINGS_FILE", settings)
+    d = agent_dir(tmp_path)
+    stale_page(d)
+    p = {"cwd": str(d), "transcript_path": str(transcript(tmp_path, "go")), "last_assistant_message": "Listo."}
+    assert th.claude_stop(p, fetch=chat("message"), speak_post=lambda _b: None) is None, "off by default"
+    society.set_live_page(True)
+    assert th.claude_stop(p, fetch=chat("message"))["reason"].startswith(th.LIVE_MARK)
+    (d / ".las-agent.json").write_text(json.dumps({"name": "Alpha", "locale": "es-MX", "live_page": False}))
+    assert th.claude_stop(p, fetch=chat("message"), speak_post=lambda _b: None) is None, "its own no wins"
+
+
+def test_a_codex_turn_with_a_live_page_is_asked_for_the_page_and_speaks_its_own_report(tmp_path, monkeypatch):
+    monkeypatch.setattr(th, "STATE_FILE", tmp_path / "state.json")
+    d = agent_dir(tmp_path, locale="en-US", live_page=True)
+    stale_page(d, at=100)   # the Codex clock here is now=1000 s, and the turn began 10 min before
+    sent = []
+    turn = {"type": "agent-turn-complete", "thread-id": "t1", "cwd": str(d), "input-messages": ["fix it"], "last-assistant-message": "Done."}
+    spoken = []
+    assert th.codex_notify(turn, fetch=chat(), send=sent.append, now=lambda: 1000.0, post=lambda _u: None, speak_post=spoken.append)
+    assert spoken == [{"text": "Reporting: Done. Alpha.", "name": "Alpha"}], "the report first, about the work"
+    assert sent[0]["to"] == "Alpha" and sent[0]["message"].startswith(th.LIVE_MARK) and "las speak" not in sent[0]["message"]
+    nudge_turn = {**turn, "input-messages": [sent[0]["message"]]}
+    assert not th.codex_notify(nudge_turn, fetch=chat(), send=sent.append, now=lambda: 1010.0, post=lambda _u: None)
+    assert len(sent) == 1
+
+
+def test_a_turn_las_itself_started_never_asks_for_the_page(tmp_path):
+    d = agent_dir(tmp_path, live_page=True)
+    stale_page(d)
+    spoken = []
+    for prompt in ('<channel source="las" kind="message" sender="LAS" origin="system" msg_id="1" ts="1" agent="Alpha">LAS ahora está en castellano.</channel>',
+                   "[speech queue] 2 of your voice messages piled up unplayed"):
+        p = {"cwd": str(d), "transcript_path": str(transcript(tmp_path, prompt)), "last_assistant_message": "Entendido."}
+        assert th.claude_stop(p, fetch=chat("message"), speak_post=spoken.append) is None, prompt[:20]
+    human = '<channel source="las" kind="message" sender="LasDev" origin="human" msg_id="2" ts="2" agent="Alpha">dale</channel>'
+    p = {"cwd": str(d), "transcript_path": str(transcript(tmp_path, human)), "last_assistant_message": "Listo."}
+    assert th.claude_stop(p, fetch=chat("message"))["reason"].startswith(th.LIVE_MARK), "the human's words still do"
