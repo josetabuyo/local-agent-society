@@ -3,7 +3,7 @@
   const LAS_DOOR_ZOOM = 9;
   const lasMake = (tag, props = {}) => Object.assign(document.createElement(tag), props);
   // One page for every size of window: its name goes in html[data-size] and surface.css does the rest.
-  const lasSize = (w, h) => w <= 140 && h <= 140 ? 'icon' : h < 130 ? 'title' : h < 280 ? 'notice' : h < 480 && w <= 600 ? 'glance' : 'page';
+  const lasSize = (w, h) => w <= 140 && h <= 140 ? 'icon' : h < 130 ? (w < 200 ? 'icon' : 'title') : h < 280 ? 'notice' : h < 480 && w <= 600 ? 'glance' : 'page';
   // One opacity per named size (the double-click round, widget-electron/surfaces.js SIZES), chosen in the wheel; any
   // size in between gets the one interpolated between its two neighbours, by area (on a log scale: an icon and a
   // title differ as much as a page and the whole screen).
@@ -92,7 +92,10 @@
     const dock = document.querySelector('.dock');
     const room = cover.clientWidth - left - (door || shell ? left : dock && getComputedStyle(dock).display !== 'none' ? dock.offsetWidth + 22 : 62);
     const standard = door ? innerHeight * .4 : { icon: 0, title: 40, notice: 46, glance: 52 }[size] ?? 52;
-    head.style.fontSize = Math.max(0, Math.min(100 * room / text, standard, innerHeight * .7)) + 'px';
+    const px = Math.max(0, Math.min(100 * room / text, standard, innerHeight * .7));
+    // never a smudge: a name that would go under 22px shows as the icon (its initials) instead (Javier, 2026-12-21)
+    if (px < 22 && !door && size !== 'icon') { root.dataset.size = 'icon'; return true; }
+    head.style.fontSize = px + 'px';
     return true;
   };
   // The page as a desktop widget (`shell`: widget-electron/surface-preload.js): transparency, the door, carrying and
