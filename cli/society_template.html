@@ -380,6 +380,7 @@ html[data-size=icon] .talking { display: none; }
   document.title = T.title;
 
   let S = { agents: [], topics: [], env: null }, byName = new Map(), etag = '', current = null;
+  const remoteBy = new Map();   // agents on other computers, as drop targets for the mic (Agent@env → {name, color, remote})
   const kidsOf = name => S.agents.filter(a => a.parent === name);
   const isWorking = a => a.sessions.length > 0;
   const chainOf = name => { const out = []; for (let a = byName.get(name); a; a = byName.get(a.parent)) out.unshift(a.name); return out; };
@@ -593,15 +594,24 @@ html[data-size=icon] .talking { display: none; }
   const renderRemote = () => {
     const b = $('.band.remote', society), grid = $('.grid', b), machines = S.machines || [], remote = S.remote || [];
     const total = machines.filter(m => m.total), cards = [
-      ...total.map(m => {
+      // every computer, with its agents as chips: carry the mic onto one and the recording goes to it, over there
+      ...machines.map(m => {
         const el = inked(make('article', { className: 'card awake remote machine' }), { color: '#8fe3c9', on_color: '#1f2050' });   // a whole computer: in LAS's own mint
-        el.append(make('h3', {}, m.name), make('p', { className: 'desc', textContent: T.total }),
+        const chips = (m.names || []).map(n => {
+          const r = remoteOf(`${n}@${m.name}`), a = { ...r, name: `${n}@${m.name}`, remote: true };
+          remoteBy.set(a.name, a);
+          const c = inked(make('span', { className: 'kid remote', title: T.remoteOf(m.name), textContent: n }), a);
+          c.dataset.name = a.name; return c;
+        });
+        el.append(make('h3', {}, m.name), make('p', { className: 'desc', textContent: m.total ? T.total : T.some }),
+          chips.length ? make('div', { className: 'kids' }, ...chips) : null,
           make('footer', {}, make('span', { className: 'state', textContent: T.theirAgents(m.agents) })));
         el.firstChild.insertAdjacentHTML('beforeend', GLOBE);
         return el;
       }),
       ...remote.filter(r => !total.some(m => m.name === r.env)).map(r => {
         const el = inked(make('article', { className: 'card awake remote' }), r);
+        el.dataset.name = r.name;
         el.append(make('h3', {}, r.agent), make('p', { className: 'of', textContent: T.remoteOf(r.env) }),
           make('p', { className: 'desc', textContent: T.linkedBy(r.by.join(', ')) }));
         el.firstChild.insertAdjacentHTML('beforeend', GLOBE);
@@ -610,6 +620,7 @@ html[data-size=icon] .talking { display: none; }
     b.hidden = !cards.length;
     $('h2', b).replaceChildren(T.remote, make('span', { textContent: String(cards.length) }));
     const sig = JSON.stringify([machines, remote]);
+    for (const r of remote) remoteBy.set(r.name, { ...r, remote: true });
     if (grid.dataset.sig !== sig) { grid.dataset.sig = sig; grid.replaceChildren(...cards); }
   };
 
@@ -827,7 +838,15 @@ html[data-size=icon] .talking { display: none; }
         say(rec.agent, (handsFree ? T.handsFree(rec.agent.name) + ' ' : T.listening(rec.agent.name) + ' ') + clock((performance.now() - rec.t0) / 1000), 'rec');
       };
       src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
-      Object.assign(rec, { stream, ctx, proc, channels, rate: ctx.sampleRate });
+      // beside the raw take, a small Opus one: the only kind that fits in a message to another computer
+      let small = null;
+      try {
+        small = { rec: new MediaRecorder(stream, { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: 12000 }), parts: [] };
+        small.rec.ondataavailable = e => e.data.size && small.parts.push(e.data);
+        small.done = new Promise(ok => { small.rec.onstop = ok; });
+        small.rec.start();
+      } catch { small = null; }
+      Object.assign(rec, { stream, ctx, proc, channels, rate: ctx.sampleRate, small });
     } catch {
       button.classList.remove('rec'); rec = null; talkWire.style.display = 'none'; syncMic();
       say(agent, T.noMic, 'idle', 8000);
@@ -837,13 +856,21 @@ html[data-size=icon] .talking { display: none; }
     const r = rec; rec = null; handsFree = false;
     if (!r) return;
     r.button.classList.remove('rec'); r.button.style.setProperty('--level', 0); syncMic();
+    try { if (r.small?.rec.state === 'recording') r.small.rec.stop(); } catch {}
     r.stream?.getTracks().forEach(t => t.stop());
     try { r.proc?.disconnect(); r.ctx?.close(); } catch {}
     const secs = (performance.now() - r.t0) / 1000;
     if (!send || !r.chunks.length || secs < .4) { talkWire.style.display = 'none'; say(r.agent, send ? T.short : T.cancelled, 'idle', 2500); return; }
     say(r.agent, T.sending(r.agent.name), 'send');
     try {
-      const res = await fetch(`/agents/${encodeURIComponent(r.agent.name)}/voice?origin=home&lang=${es ? 'es' : 'en'}`, { method: 'POST', headers: { 'content-type': 'audio/wav' }, body: wav(r.chunks, r.channels, r.rate) });
+      let body = wav(r.chunks, r.channels, r.rate), type = 'audio/wav', extra = '';
+      if (r.agent.remote) {
+        // another computer: the small Opus take, sent as one of ours (the backend picks who may talk to it)
+        if (!r.small) throw new Error(es ? 'este navegador no comprime audio' : 'this browser cannot compress audio');
+        await r.small.done; body = new Blob(r.small.parts, { type: 'audio/webm' }); type = 'audio/webm';
+        extra = `&duration_ms=${Math.round(secs * 1000)}${r.agent.by?.[0] ? '&from=' + encodeURIComponent(r.agent.by[0]) : ''}`;
+      }
+      const res = await fetch(`/agents/${encodeURIComponent(r.agent.name)}/voice?origin=home&lang=${es ? 'es' : 'en'}${extra}`, { method: 'POST', headers: { 'content-type': type }, body });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.status);
       say(r.agent, T.sent(r.agent.name), 'idle', 4500);
     } catch (err) {
@@ -870,9 +897,9 @@ html[data-size=icon] .talking { display: none; }
     // move to it; let go there and it goes to that agent. Inside an agent's view there is nothing to drag to.
     doc.addEventListener('pointermove', e => {
       if (!rec || handsFree || current) return;
-      const hit = doc.elementsFromPoint(e.clientX, e.clientY).find(el => el.closest?.('.card[data-name], .kid[data-open], .tile[data-name]'));
-      const el = hit?.closest('.card[data-name], .kid[data-open], .tile[data-name]');
-      const a = el && byName.get(el.dataset.name || el.dataset.open);
+      const hit = doc.elementsFromPoint(e.clientX, e.clientY).find(el => el.closest?.('.kid[data-name], .card[data-name], .kid[data-open], .tile[data-name]'));
+      const el = hit?.closest('.kid[data-name], .card[data-name], .kid[data-open], .tile[data-name]');
+      const n = el && (el.dataset.name || el.dataset.open), a = n && (byName.get(n) || remoteBy.get(n));
       if (!a || a === rec.agent) return;
       rec.agent = a; inked(oneMic, a); oneTo.textContent = a.name;
       say(a, T.listening(a.name) + ' ' + clock((performance.now() - rec.t0) / 1000), 'rec');

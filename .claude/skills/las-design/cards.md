@@ -76,6 +76,16 @@ SVG classes: `box` (quiet shape), `key` (solid in the agent's ink) with `on-key`
 }</script>
 ```
 
+## Every piece answers the hand
+
+Every block, table row, drawing and the card itself gets two quiet buttons in its corner, shown only while the hand is over it: **copy** (its text, with the card it is in) and **＋ expand** (asks the agent to improve and expand that part). Selected text gets the same pair beside it. The page adds them; the card only has to give them something to hold:
+
+- one idea per block, so copy and ＋ take exactly that;
+- drawings inside a `<figure>` with a caption that says what they show (a bare `<svg>` gets no buttons, and its words are what copy and the mic carry);
+- tables with a `<th>` header row, so a copied row reads with its column names.
+
+When ＋ asks you to expand something (`➕ Ampliá esto en tu página…` / `➕ Expand this on your page…`, with that part's text), rewrite that part of the card so it says more at a glance: a drawing where one says it better than words, the numbers behind a claim, the next step. Grow that part in place; don't add a second card about it.
+
 ## The words
 
 **Both languages, always.** The human flips every page between English and Spanish with the EN | ES in the dock at the top right (`las lang`); keep that corner free of anything a reader must click, and your cards must follow. Write every piece of text twice, side by side, marked `data-l`: `<h2><span data-l="es">Por qué se corta el audio</span><span data-l="en">Why the audio cuts out</span></h2>`, `<p data-l="es">…</p><p data-l="en">…</p>`, and the same for captions, table cells, SVG `<text>` (two `<text>` or `<tspan>` with `data-l`) and `aria-label`s that matter. Only the language LAS shows is displayed, and copy takes only what is shown. Numbers, code, commands and names stay outside `data-l`, once. When you update a card, update both languages. Attributes can't be hidden, so write them twice as `data-title-es`/`data-title-en` (tooltips) and `data-aria-es`/`data-aria-en` (`aria-label`): the page sets the one in LAS's language; a script that creates elements does the same. Text a card's own script draws (canvas, generated SVG) picks the language from `document.querySelector('meta[name=las-ui-lang]').content` (it starts with `es` or `en`).

@@ -98,6 +98,46 @@
     head.style.fontSize = px + 'px';
     return true;
   };
+  // The dock's lead: the mic in the middle, for a terminal you talk to, or the keyboard, for one you type to. Carry
+  // one onto the other and they swap places and sizes, in one movement (FLIP); kept per agent on this machine.
+  const lasLead = (dock, agent, toggle = false) => {
+    const key = 'las-lead:' + agent;
+    let lead = ''; try { lead = localStorage[key] || ''; } catch {}
+    if (toggle) lead = dock.dataset.lead === 'keys' ? '' : 'keys';
+    const els = [dock.querySelector('.mic'), dock.querySelector('.keys')].filter(Boolean), before = els.map(e => e.getBoundingClientRect());
+    if (lead) dock.dataset.lead = lead; else delete dock.dataset.lead;
+    if (!toggle) return;
+    try { if (lead) localStorage[key] = lead; else delete localStorage[key]; } catch {}
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    els.forEach((e, i) => {
+      const a = before[i], b = e.getBoundingClientRect();
+      if (!a.width || !b.width) return;
+      e.animate([{ transformOrigin: 'top left', transform: `translate(${a.left - b.left}px, ${a.top - b.top}px) scale(${a.width / b.width}, ${a.height / b.height})` },
+                 { transformOrigin: 'top left', transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+    });
+  };
+  // The keyboard carried onto the mic swaps them too.
+  const lasLeadDrag = (dock, agent) => {
+    const keys = dock.querySelector('.keys'), mic = dock.querySelector('.mic');
+    if (!keys || !mic) return;
+    let from = null, moved = false;
+    keys.addEventListener('pointerdown', e => { if (e.button) return; from = { x: e.clientX, y: e.clientY }; moved = false; keys.setPointerCapture(e.pointerId); });
+    keys.addEventListener('pointermove', e => {
+      if (!from) return;
+      const dx = e.clientX - from.x, dy = e.clientY - from.y;
+      if (!moved && Math.hypot(dx, dy) < 14) return;
+      moved = true; keys.style.transform = `translate(${dx}px, ${dy}px)`; keys.style.zIndex = 5;
+      const r = mic.getBoundingClientRect(); mic.classList.toggle('las-drop', e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom);
+    });
+    const end = e => {
+      if (!from) return;
+      from = null; keys.style.transform = ''; keys.style.zIndex = '';
+      const hit = mic.classList.contains('las-drop'); mic.classList.remove('las-drop');
+      if (moved && hit && e.type === 'pointerup') lasLead(dock, agent, true);
+    };
+    keys.addEventListener('pointerup', end); keys.addEventListener('pointercancel', end);
+    keys.addEventListener('click', e => { if (moved) { e.preventDefault(); e.stopImmediatePropagation(); moved = false; } }, true);
+  };
   // The page as a desktop widget (`shell`: widget-electron/surface-preload.js): transparency, the door, carrying and
   // sizing the window, and the wheel and the speaker in the dock, where a browser tab has the language.
   const lasSurface = ({ es, shell, cover, layout, dock, carry, muteLabel, recolor }) => {

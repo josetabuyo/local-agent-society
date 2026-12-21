@@ -21,7 +21,7 @@ import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { idleClaudeServer } from '../src/sinks/claude-channel.js';
 import {
-  Bridge, MailboxSource, Pipeline, dedupInterceptor, ignoreKindsInterceptor, senderPolicyInterceptor,
+  Bridge, MailboxSource, Pipeline, dedupInterceptor, ignoreKindsInterceptor, audioCarrierInterceptor, senderPolicyInterceptor,
   micSelfTestInterceptor, httpInterceptor, ClaudeChannelSink, channelLaunchProblem, StdoutSink, ShellSink, ExecSink, makeAnswer, makeSpeaker,
   KIND, resolveAgent, StatusFile, makeSender,
 } from '../src/index.js';
@@ -82,6 +82,7 @@ const interceptors = [
   // as such (the kind attribute + its instructions). Typed into Codex or
   // handed to a shell/exec it would be acted on, so those never see it.
   ignoreKindsInterceptor([KIND.MIC_SELFTEST_PONG, KIND.PROBE, ...(sinkName === 'claude' ? [] : [KIND.CC])]),
+  audioCarrierInterceptor(),
   senderPolicyInterceptor({ log }),
   micSelfTestInterceptor({ agent: agent.name }),
 ];

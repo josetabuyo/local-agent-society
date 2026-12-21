@@ -62,6 +62,19 @@ export function ignoreKindsInterceptor(kinds) {
 }
 
 /**
+ * A recording from another computer travels inside a message, `[las-audio] {json}`, and this machine's LAS turns
+ * it into an audio message for the agent (backend/main.py _receive_audio). The carrier itself — kilobytes of
+ * base64 — never reaches a session.
+ */
+export const AUDIO_CARRIER = '[las-audio] ';
+export function audioCarrierInterceptor() {
+  return {
+    name: 'audio-carrier',
+    handle: (ctx) => (String(ctx.envelope.text || '').includes(AUDIO_CARRIER) ? HANDLED : CONTINUE),
+  };
+}
+
+/**
  * Sender gate — the channels docs' "gate inbound messages" advice, in
  * bridge form: a channel event lands in the model's context as text, so
  * only senders you trust should be able to put one there. `allow(envelope)`

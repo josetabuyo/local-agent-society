@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Pipeline, CONTINUE, HANDLED, dedupInterceptor, ignoreKindsInterceptor, senderPolicyInterceptor, micSelfTestInterceptor, httpInterceptor } from '../src/pipeline.js';
+import { Pipeline, CONTINUE, HANDLED, dedupInterceptor, ignoreKindsInterceptor, audioCarrierInterceptor, senderPolicyInterceptor, micSelfTestInterceptor, httpInterceptor } from '../src/pipeline.js';
 import { normalize, MIC_SELFTEST_PING, KIND } from '../src/envelope.js';
 
 const ctxFor = (env, extra = {}) => ({ envelope: normalize(env), agent: 'Me', log: () => {}, reply: async () => {}, publish: async () => {}, ...extra });
@@ -78,4 +78,10 @@ test('two sources never deliver at once: the sink gets one message at a time, in
   await Promise.all([bridge.handle({ text: 'uno', from: 'a' }), bridge.handle({ text: 'dos', from: 'b' })]);
   assert.equal(maxBusy, 1);
   assert.deepEqual(seen, ['uno', 'dos']);
+});
+
+test('a recording from another computer never reaches a session as its carrier: LAS hands over the audio message', async () => {
+  const i = audioCarrierInterceptor();
+  assert.equal(await i.handle({ envelope: { text: '🎙 Audio de X@y\n[las-audio] {"v":1,"data":"AAAA"}' } }), HANDLED);
+  assert.equal(await i.handle({ envelope: { text: '🎙 Mensaje de audio para vos: /a.wav' } }), CONTINUE);
 });

@@ -8,6 +8,7 @@ from fastapi.responses import HTMLResponse, FileResponse, RedirectResponse, Resp
 from pydantic import BaseModel, Field, field_validator
 from typing import Optional
 import asyncio
+import base64
 import hashlib
 import html
 import json
@@ -1253,6 +1254,10 @@ def _on_chat_message(topic: str, payload: bytes) -> None:
     session = parts[4] if len(parts) == 6 and parts[3] == "sessions" else None
     if isinstance(envelope, dict) and "[las-card] " in str(envelope.get("text") or ""):
         threading.Thread(target=_receive_card, args=(envelope,), daemon=True).start()
+    if isinstance(envelope, dict) and AUDIO_MARK in str(envelope.get("text") or ""):
+        # the carrier is not a message: the agent gets the audio message _receive_audio makes of it
+        threading.Thread(target=_receive_audio, args=(envelope,), daemon=True).start()
+        return
     try:
         _chat.record(envelope, session)
     except Exception as exc:  # a bad envelope must never stop the observer
@@ -2139,7 +2144,8 @@ def _society_state_body() -> dict:
         r.update(color=color.lower(), on_color=on_color(color))
     try:
         machines = [{"name": f.get("envName"), "total": _rules_for(f.get("envName")) == _machines.EVERYONE,
-                     "agents": len(_remote_agents(f.get("envName"))), "last_seen": (f.get("lastSeen") or {}).get("at")}
+                     "agents": len(names := _remote_agents(f.get("envName"))), "names": names,
+                     "last_seen": (f.get("lastSeen") or {}).get("at")}
                     for f in _machine_control.machines() if f.get("envName")]
     except Exception:
         machines = []
@@ -2735,7 +2741,8 @@ class AudioMessage(BaseModel):
 
 
 def _deliver_audio(to: str, audio: dict, *, origin: str, recorded_by: str | None = None,
-                   session: str | None = None, via: str | None = None, parts: list[str] | None = None) -> dict:
+                   session: str | None = None, via: str | None = None, parts: list[str] | None = None,
+                   about: str | None = None) -> dict:
     """The one way a human's voice reaches an agent (docs/adr/0009): its recording
     gets a sidecar JSON and `to` gets a message pointing at both — no transcript,
     the agent decodes the sound itself. Like a mic dictation (from = to, source
@@ -2745,19 +2752,117 @@ def _deliver_audio(to: str, audio: dict, *, origin: str, recorded_by: str | None
     if to not in registry:
         raise HTTPException(404, f"no agent named {to}")
     side = audio_store.write_sidecar(audio, to=to, origin=origin, recorded_by=recorded_by,
-                                     session=session, via=via, parts=parts)
+                                     session=session, via=via, parts=parts, about=about)
     spanish = str(_agent_config(to, registry).get("locale") or "").lower().startswith("es")
-    text = audio_store.message_text(audio, side, origin=origin, spanish=spanish, parts=parts)
+    text = audio_store.message_text(audio, side, origin=origin, spanish=spanish, parts=parts, about=about, sender=via)
     ref = {k: audio[k] for k in ("path", "duration_ms", "rate", "channels", "lang", "format") if audio.get(k) is not None}
     ref["meta"] = str(side)
     if parts and len(parts) > 1:
         ref["parts"] = parts
+    if about:
+        ref["about"] = about
     result = _route_send(to=to, scope=None, message=text, source="human", sender=to, session=session,
                          kind="audio", via=via, audio=ref)
     logger.info(f"[audio] {origin} → {to}{'/' + session if session else ''}: {audio['path']} "
                 f"({(audio.get('duration_ms') or 0) / 1000:.1f}s) delivered={result.get('injected')}")
     _maintain_audio_later(to)
     return {**result, "audio": ref, "text": text}
+
+
+ABOUT_MAX_CHARS = 4000
+AUDIO_MARK = "[las-audio] "
+# The relay between computers carries one message of about 60 KB (a Nostr event; cli/commands/page.py
+# CARD_MAX_BYTES): base64 grows a third, so ~42 KB of compressed audio — about half a minute of Opus at 12 kbps.
+REMOTE_AUDIO_MAX_BYTES = 42 * 1024
+
+
+def _about_of(request: Request) -> str | None:
+    """What the mic was dropped on (`X-LAS-About`, URI-encoded): its text, trimmed to ABOUT_MAX_CHARS."""
+    from urllib.parse import unquote
+    raw = request.headers.get("x-las-about")
+    if not raw:
+        return None
+    text = unquote(raw).strip()
+    return (text[:ABOUT_MAX_CHARS] + " …") if len(text) > ABOUT_MAX_CHARS else (text or None)
+
+
+async def _send_remote_audio(to: str, request: Request, about: str | None) -> dict:
+    """A recording for an agent on another computer: the bytes travel inside one message, `[las-audio] {json}`,
+    and that computer's LAS keeps them and hands its agent an audio message (_receive_audio). It goes as one of
+    this machine's agents (`?from=`, else the first agent the machine rules let talk to that one)."""
+    origin = request.headers.get("origin")
+    if origin and not re.fullmatch(LOCAL_ORIGIN, origin):
+        raise HTTPException(403, "only this machine's pages can send voice")
+    agent, _, env = to.partition("@")
+    if not agent or not env:
+        raise HTTPException(422, "name the agent as Agent@computer")
+    mime = (request.headers.get("content-type") or "").split(";")[0].strip()
+    if mime not in ("audio/webm", "audio/ogg", "audio/mp4"):
+        raise HTTPException(415, "to another computer the recording goes compressed: audio/webm, audio/ogg or audio/mp4")
+    body = await request.body()
+    if not body:
+        raise HTTPException(422, "empty recording")
+    if len(body) > REMOTE_AUDIO_MAX_BYTES:
+        raise HTTPException(413, f"too long for another computer: {len(body) // 1024} KB, max {REMOTE_AUDIO_MAX_BYTES // 1024} KB "
+                                 "(about half a minute)")
+    q = request.query_params
+    registry = load_json(REGISTRY_FILE, {})
+    sender = (q.get("from") or "").strip()
+    if sender not in registry:
+        sender = next((r.get("local") for r in _rules_for(env) if r.get("local") in registry), None) or "System"
+    me = _me().get("name") or "local"
+    try:
+        duration_ms = int(float(q.get("duration_ms") or 0)) or None
+    except ValueError:
+        duration_ms = None
+    payload = {"v": 1, "to": agent, "sender": f"{sender}@{me}", "mime": mime, "lang": (q.get("lang") or "")[:16] or None,
+               "duration_ms": duration_ms, "about": about, "data": base64.b64encode(body).decode("ascii")}
+    spanish = str(_agent_config(sender, registry).get("locale") or "").lower().startswith("es")
+    head = (f"🎙 Audio de {sender}@{me} — LAS te lo entrega como mensaje de audio." if spanish
+            else f"🎙 Audio from {sender}@{me} — LAS hands it to you as an audio message.")
+    text = f"{head}\n{AUDIO_MARK}{json.dumps(payload, ensure_ascii=False)}"
+    result = _route_send(to=to, scope=None, message=text, source="agent", sender=sender)
+    logger.info(f"[audio] → {to} as {sender}: {len(body) // 1024} KB {mime}")
+    return {"ok": True, "to": to, "from": sender, "bytes": len(body), "delivered": result.get("injected")}
+
+
+_audio_seen: dict[str, float] = {}
+_audio_lock = threading.Lock()
+
+
+def _receive_audio(envelope: dict) -> None:
+    """A recording sent from another computer (_send_remote_audio) reached an agent of this one: keep it in the
+    audio folder and hand the agent an audio message, as if it had been recorded here. Seen once per message."""
+    text = str(envelope.get("text") or "")
+    at = text.find(AUDIO_MARK)
+    to = envelope.get("to")
+    if at < 0 or not isinstance(to, str) or "@" in to:
+        return
+    try:
+        p = json.loads(text[at + len(AUDIO_MARK):])
+        data = base64.b64decode(p["data"], validate=True)
+    except (ValueError, KeyError, TypeError):
+        logger.warning(f"[audio] {to}: a remote recording that could not be read")
+        return
+    key = str(envelope.get("id") or "") + str(len(data)) + str(p.get("sender"))
+    with _audio_lock:
+        if key in _audio_seen:
+            return
+        _audio_seen[key] = time.time()
+        for k in [k for k, t in _audio_seen.items() if time.time() - t > 3600]:
+            _audio_seen.pop(k, None)
+    if to not in load_json(REGISTRY_FILE, {}) or len(data) > 4 * REMOTE_AUDIO_MAX_BYTES:
+        return
+    mime = p.get("mime") if p.get("mime") in ("audio/webm", "audio/ogg", "audio/mp4") else "audio/webm"
+    try:
+        audio = audio_store.save_upload(to, data, mime)
+        for k in ("lang", "duration_ms"):
+            if p.get(k):
+                audio[k] = p[k]
+        about = str(p["about"])[:ABOUT_MAX_CHARS] if p.get("about") else None
+        _deliver_audio(to, audio, origin="remote", via=str(p.get("sender") or "") or None, about=about)
+    except Exception as exc:
+        logger.warning(f"[audio] {to}: could not deliver the recording from {p.get('sender')}: {exc}")
 
 
 def _maintain_audio_later(agent: str) -> None:
@@ -2783,7 +2888,12 @@ def agent_audio(name: str, body: AudioMessage, request: Request):
 async def agent_voice(name: str, request: Request):
     """A recording made by a page (the agent's page, the LAS home): any audio/*,
     raw, any rate. Kept in ~/.las/audio and delivered to `name` as an audio
-    message — `?origin=page|home`, `?lang=es`, `?session=<sid>`."""
+    message — `?origin=page|home`, `?lang=es`, `?session=<sid>`. The header `X-LAS-About` (URI-encoded) carries
+    what the mic was dropped on: a block, a row, a drawing or a selection of a page, as text. `name` as
+    Agent@env sends it to another computer (_send_remote_audio): compressed audio only, `?from=` a local agent."""
+    about = _about_of(request)
+    if "@" in name:
+        return await _send_remote_audio(name, request, about)
     _agent_folder(name)
     origin = request.headers.get("origin")
     if origin and not re.fullmatch(LOCAL_ORIGIN, origin):
@@ -2805,7 +2915,7 @@ async def agent_voice(name: str, request: Request):
     if lang:
         audio["lang"] = lang
     via_origin = q.get("origin") if q.get("origin") in ("page", "home") else "page"
-    result = _deliver_audio(name, audio, origin=via_origin, session=q.get("session") or None)
+    result = _deliver_audio(name, audio, origin=via_origin, session=q.get("session") or None, about=about)
     return {"ok": bool(result.get("injected")), "audio": result["audio"], "delivered": result.get("injected"),
             "targets": result.get("targets", [])}
 

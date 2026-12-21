@@ -219,7 +219,7 @@ def save_upload(agent: str, data: bytes, mime: str, root: Path | None = None, no
 
 
 # ── The sidecar and the message ──────────────────────────────────────────────
-ORIGINS = ("widget", "page", "home", "phone", "other")
+ORIGINS = ("widget", "page", "home", "phone", "remote", "other")
 
 
 def sidecar_of(path: str | Path) -> Path:
@@ -237,7 +237,7 @@ def inside(path: str | Path, root: Path | None = None) -> bool:
 
 def write_sidecar(audio: dict, *, to: str, origin: str, recorded_by: str | None = None,
                   session: str | None = None, via: str | None = None, parts: list[str] | None = None,
-                  now: float | None = None) -> Path:
+                  about: str | None = None, now: float | None = None) -> Path:
     """The recording's data, beside it: who it is for, where it came from, how it sounds.
 
     Plain JSON (`"type": "las-audio"`), so any tool — an agent decoding it, an
@@ -254,6 +254,8 @@ def write_sidecar(audio: dict, *, to: str, origin: str, recorded_by: str | None 
         **({"recorded_by": recorded_by} if recorded_by and recorded_by != to else {}),
         **({"session": session} if session else {}),
         **({"via": via} if via else {}),
+        # what the human dropped the mic on: a block, a row, a drawing or a selection of a page, as its text
+        **({"about": about} if about else {}),
         "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(t)),
         **{k: audio[k] for k in ("format", "rate", "channels", "duration_ms", "lang") if audio.get(k) is not None},
     }
@@ -281,10 +283,11 @@ _LANG_NAME = {"es": ("español", "Spanish"), "en": ("inglés", "English"), "pt":
               "fr": ("francés", "French"), "it": ("italiano", "Italian"), "de": ("alemán", "German")}
 _ORIGIN_NAME = {"widget": ("el widget", "the widget"), "page": ("tu página", "your page"),
                 "home": ("la página de LAS", "the LAS page"), "phone": ("el teléfono", "the phone"),
-                "other": ("un micrófono", "a mic")}
+                "remote": ("otra computadora", "another computer"), "other": ("un micrófono", "a mic")}
 
 
-def message_text(audio: dict, sidecar: Path | str, *, origin: str, spanish: bool, parts: list[str] | None = None) -> str:
+def message_text(audio: dict, sidecar: Path | str, *, origin: str, spanish: bool, parts: list[str] | None = None,
+                 about: str | None = None, sender: str | None = None) -> str:
     """The words the agent receives with an audio message: what it is, where, and to decode it.
 
     No transcript — there is none. One line, in the recipient's language.
@@ -297,13 +300,15 @@ def message_text(audio: dict, sidecar: Path | str, *, origin: str, spanish: bool
     if lang:
         name = _LANG_NAME.get(lang, (lang, lang))[i]
         bits.append(f"en {name}" if spanish else f"in {name}")
-    bits.append(("desde " if spanish else "from ") + _ORIGIN_NAME.get(origin, _ORIGIN_NAME["other"])[i])
+    bits.append(("desde " if spanish else "from ") + (sender if origin == "remote" and sender else _ORIGIN_NAME.get(origin, _ORIGIN_NAME["other"])[i]))
     files = parts if parts and len(parts) > 1 else [audio["path"]]
     where = ", ".join(files)
     if spanish:
         head = f"🎙 Mensaje de audio para vos ({', '.join(bits)}). Decodificalo y actuá según lo que dice"
         many = f" — está en {len(files)} partes, en orden" if len(files) > 1 else ""
-        return f"{head}{many}: {where} — sus datos: {sidecar}"
+        on = f"\nHabla sobre esto, que soltó el micrófono encima:\n{about}" if about else ""
+        return f"{head}{many}: {where} — sus datos: {sidecar}{on}"
     head = f"🎙 Audio message for you ({', '.join(bits)}). Decode it and act on what it says"
     many = f" — it comes in {len(files)} parts, in order" if len(files) > 1 else ""
-    return f"{head}{many}: {where} — its data: {sidecar}"
+    on = f"\nIt is about this, where the mic was dropped:\n{about}" if about else ""
+    return f"{head}{many}: {where} — its data: {sidecar}{on}"
