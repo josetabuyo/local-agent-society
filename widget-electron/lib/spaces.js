@@ -187,10 +187,11 @@ function getCurrentSpaceForWindow(win) {
  * Moves THIS APP'S OWN window to the given macOS Space. Never call this with
  * a window/id belonging to another process — see module doc.
  * @param {import('electron').BrowserWindow} win
- * @param {bigint} spaceId
+ * @param {bigint|string} spaceId
  */
 function moveWindowToSpace(win, spaceId) {
   if (!supported || spaceId == null) return;
+  try { spaceId = BigInt(spaceId); } catch { return; }   // saved as a string
   init();
   if (!fns) return;
   const wid = cgWindowId(win);
@@ -266,4 +267,7 @@ function getSpaceOrderForWindow(win) {
   }
 }
 
+// Windows has its own virtual desktops, read and moved through a documented COM interface (lib/winDesktops.js):
+// there a space id is the desktop's GUID string.
 module.exports = { supported, getSpaceForWindow, getCurrentSpaceForWindow, getSpaceOrderForWindow, moveWindowToSpace };
+if (process.platform === 'win32') module.exports = require('./winDesktops');

@@ -232,7 +232,7 @@ function createSurfaces({ electron, surfaces, store, spaces, log, preloadPath, r
     if (size) resizeTo(win, size);
 
     if ((restore || place) && saved.space != null && !win.follows) {
-      win.once('show', () => setTimeout(() => spaces.moveWindowToSpace(win, BigInt(saved.space)), 150));
+      win.once('show', () => setTimeout(() => spaces.moveWindowToSpace(win, saved.space), 150));
     }
     if (place) {   // it lands on another desktop: never seen passing through this one, never taking the keyboard
       win.setOpacity(0);
