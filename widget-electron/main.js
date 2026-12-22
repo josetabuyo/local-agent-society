@@ -703,7 +703,14 @@ function desiredTileState(win, st) {
   // merely covered and Windows' occlusion never reported it visible again, so
   // it stayed a full-screen banner instead of coming back to its place
   // (seen on ba-win). Never grow there; a grown one shrinks back.
-  if (process.platform !== 'darwin') return { want: false, why: `no Spaces on ${process.platform} — never grows`, space: null, mode: 'platform' };
+  // Windows says exactly whether a window is on the desktop being shown (IVirtualDesktopManager,
+  // lib/winDesktops.js): the same off-desktop rule as a macOS Space, so Task View's thumbnail of the
+  // desktop left behind shows its agent big. Covered on the current desktop is still never a reason.
+  if (process.platform === 'win32' && typeof spaces.isOnCurrentDesktop === 'function') {
+    const on = spaces.isOnCurrentDesktop(win);
+    if (on != null) return { want: !on, why: on ? 'on the current desktop' : 'off-desktop (on another virtual desktop)', space: spaces.getSpaceForWindow(win), mode: 'space' };
+  }
+  if (process.platform !== 'darwin') return { want: false, why: `no desktop info on ${process.platform} — never grows`, space: null, mode: 'platform' };
   const space = spaces.getSpaceForWindow(win);
   const current = space != null ? spaces.getCurrentSpaceForWindow(win) : null;
   if (space != null && current != null) {

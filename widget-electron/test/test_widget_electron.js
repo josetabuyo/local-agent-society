@@ -449,6 +449,7 @@ function loadReconciler({ platform = 'darwin' } = {}) {
     prefs: new Map(),          // name -> prefs patch (getPrefs)
     spaceOf: new Map(),        // win -> space id (bigint) or null
     current: 1n,               // the Space the display shows
+    onDesktop: new Map(),      // win -> true/false (Windows: on the virtual desktop being shown)
     logs: [],
     occlusionExpandedWindows: new Set(),
     collapsedBounds: new WeakMap(),
@@ -457,6 +458,8 @@ function loadReconciler({ platform = 'darwin' } = {}) {
     getSpaceForWindow: (w) => (env.spaceOf.has(w) ? env.spaceOf.get(w) : null),
     getCurrentSpaceForWindow: () => env.current,
   };
+  // Windows (lib/winDesktops.js): only "is it on the desktop being shown", per window; absent = can't say.
+  if (platform === 'win32') spaces.isOnCurrentDesktop = (w) => (env.onDesktop.has(w) ? env.onDesktop.get(w) : null);
   const screen = { getDisplayMatching: () => ({ id: 1, workArea: { x: 0, y: 0, width: 1000, height: 800 } }) };
   const log = { info: (c, m) => env.logs.push(['info', m]), warn: (c, m) => env.logs.push(['warn', m]), error: (c, m) => env.logs.push(['error', m]) };
   const fakeFs = { writeFileSync: () => {} };
@@ -594,6 +597,22 @@ test('reconciler: on Windows a covered page never grows, and a grown one comes b
   runFor(r, t, r.TILE_COLLAPSE_SETTLE_MS + 1000);
   assert.equal(r.env.occlusionExpandedWindows.has(win), false);
   assert.deepEqual(win.getBounds(), { x: 10, y: 10, width: 200, height: 120 }, 'back to its compact place');
+});
+
+test('reconciler: on Windows a page on a desktop the user left grows into its banner, and shrinks on return', () => {
+  const r = loadReconciler({ platform: 'win32' });
+  const win = r.env.add('System', null);
+  r.env.onDesktop.set(win, true);
+  r.tileStateOf(win).reportedHidden = true;                // covered on the desktop being shown: still never
+  let t = runFor(r, 0, 10_000);
+  assert.equal(r.env.occlusionExpandedWindows.has(win), false, 'covered on the current desktop stays compact');
+  r.env.onDesktop.set(win, false);                         // the user went to another desktop
+  t = runFor(r, t, r.TILE_EXPAND_SETTLE_MS + 1000);
+  assert.ok(r.env.occlusionExpandedWindows.has(win), 'off-desktop: grown for Task View');
+  assert.ok(win.getBounds().width > 500);
+  r.env.onDesktop.set(win, true);                          // back
+  runFor(r, t, r.TILE_COLLAPSE_SETTLE_MS + 1000);
+  assert.deepEqual(win.getBounds(), { x: 10, y: 10, width: 200, height: 120 }, 'back to its place');
 });
 
 test('reconciler: a page at icon size grows into its desktop\'s banner and comes back an icon, only with the setting on', () => {

@@ -122,9 +122,31 @@ function moveWindowToSpace(win, desktopId) {
   }
 }
 
+/**
+ * Is this window on the desktop being shown right now? true / false, or null when Windows can't say.
+ * What makes a page grow into its banner while it is on a desktop the user left (main.js, desiredTileState).
+ * @param {import('electron').BrowserWindow} win
+ * @returns {boolean|null}
+ */
+function isOnCurrentDesktop(win) {
+  if (!supported) return null;
+  init();
+  if (!api) return null;
+  const hwnd = hwndOf(win);
+  if (!hwnd) return null;
+  try {
+    const on = [0];
+    if (api.call('isOnCurrent', hwnd, on) !== 0) return null;
+    return on[0] !== 0;
+  } catch (err) {
+    console.warn('[widget] desktops: isOnCurrentDesktop failed:', err && err.message);
+    return null;
+  }
+}
+
 // Which desktop is current is not in the documented interface: Windows says only whether a window is on it.
 // Callers treat null as "unknown" (bubbles fall back to visibility; pages never grow on Windows anyway).
 const getCurrentSpaceForWindow = () => null;
 const getSpaceOrderForWindow = () => null;
 
-module.exports = { supported, getSpaceForWindow, getCurrentSpaceForWindow, getSpaceOrderForWindow, moveWindowToSpace, guidToString };
+module.exports = { supported, getSpaceForWindow, getCurrentSpaceForWindow, getSpaceOrderForWindow, moveWindowToSpace, isOnCurrentDesktop, guidToString };
