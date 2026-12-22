@@ -45,7 +45,7 @@ def due(queue: list[dict], now: float, after: int, wait_s: float, skip: set[str]
     by_name: dict[str, list[int]] = {}
     for i, item in enumerate(queue):
         name = item.get("name") or ""
-        if name and name not in skip:
+        if name and name not in skip and not item.get("clip"):   # a person's recording is never digested
             by_name.setdefault(name, []).append(i)
     return {
         name: idx for name, idx in by_name.items()

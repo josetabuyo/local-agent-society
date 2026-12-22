@@ -185,6 +185,16 @@ html[data-size=icon] .mast .icon { font-size: 31vw; }
 .friends { display: flex; flex-wrap: wrap; gap: 8px; --frame: transparent; }
 .friends .kid { font-size: 17px; padding: 10px 12px 11px; }
 .kid.remote small { font-weight: 500; opacity: .8; }
+.kid.person { background: var(--sheet); color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); }
+.kid.person svg { width: 1.05em; height: 1.05em; fill: currentColor; flex: none; }
+.card.machine .both { margin-top: 10px; font: 650 15px/1.2 var(--display); display: inline-flex; gap: 8px; align-items: center; padding: 6px 0; color: inherit; }
+.card.machine .both::before { content: ""; width: 16px; height: 16px; box-shadow: inset 0 0 0 2px currentColor; flex: none; }
+.card.machine .both[aria-pressed=true]::before { background: currentColor; }
+.band.inbox .notes { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); }
+.band.inbox .note { background: #8fe3c9; color: #1f2050; padding: 14px 16px; display: grid; gap: 8px; }
+.band.inbox .note b { font: 800 20px/1.1 var(--display); letter-spacing: -.01em; }
+.band.inbox .note span { font: 500 15px/1.2 var(--display); }
+.band.inbox .note audio { width: 100%; height: 40px; }
 .far-mark { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; stroke-width: 2; }
 .card.remote h3 { display: flex; align-items: baseline; gap: .3em; } .card.remote h3 .far-mark { width: .7em; height: .7em; align-self: center; }
 .friends .kid.far { background: var(--sheet); color: var(--ink-2); box-shadow: inset 0 0 0 2px var(--line); cursor: default; }
@@ -290,6 +300,7 @@ html[data-size=icon] .talking { display: none; }
     <section class="band working" hidden><h2></h2><div class="grid big"></div></section>
     <section class="band awake" hidden><h2></h2><div class="grid mid"></div></section>
     <section class="band asleep" hidden><h2></h2><div class="grid small"></div></section>
+    <section class="band inbox" hidden><h2></h2><div class="notes"></div></section>
     <section class="band remote" hidden><h2></h2><div class="grid mid"></div></section>
     <section class="band all" hidden><h2></h2><div class="index"></div></section>
     <p class="empty-society" hidden></p>
@@ -325,6 +336,9 @@ html[data-size=icon] .talking { display: none; }
     noMic: 'El navegador no dio el micrófono. Permitilo en el candado de la barra de direcciones.',
     empty: 'Todavía no hay agentes en esta Mac. Creá uno con las agent new.', idle: 'en reposo', away: 'en otra máquina',
     focusNote: t => `Tocá #${t} de nuevo para ver a todos.`,
+    person: 'la persona', personOf: e => `La persona en ${e}: el audio suena allá, tal cual lo grabaste`,
+    both: 'También a la persona', bothHint: 'Un audio a un agente de esta computadora suena también para la persona',
+    inbox: 'Audios para vos', sentPerson: e => `Audio enviado a la persona en ${e}. Suena allá.`, from: (w, a) => `desde ${w}${a ? ' · ' + a : ''}`,
     remote: 'Computadoras conectadas', remoteOf: e => `en ${e}, otra computadora`, linkedBy: l => `Conectado con ${l}`,
     total: 'Conexión total: todos sus agentes con todos los de acá', some: 'Solo los agentes que se conectaron', theirAgents: n => n === 1 ? '1 agente' : `${n} agentes`,
     everyone: 'Todos los agentes', float: 'Flotar', unfloat: 'Volver a la ventana grande', floatHint: 'Convertir en widget: LAS en tu escritorio',
@@ -344,6 +358,9 @@ html[data-size=icon] .talking { display: none; }
     noMic: 'The browser gave no microphone. Allow it from the lock in the address bar.',
     empty: 'No agents on this Mac yet. Make one with las agent new.', idle: 'idle', away: 'on another machine',
     focusNote: t => `Tap #${t} again to see everyone.`,
+    person: 'the person', personOf: e => `The person at ${e}: the recording plays there, as you recorded it`,
+    both: 'Also to the person', bothHint: 'A recording to an agent of this computer also plays for the person',
+    inbox: 'Voice messages for you', sentPerson: e => `Sent to the person at ${e}. It plays there.`, from: (w, a) => `from ${w}${a ? ' · ' + a : ''}`,
     remote: 'Connected computers', remoteOf: e => `on ${e}, another computer`, linkedBy: l => `Connected with ${l}`,
     total: 'Total link: all its agents with all of ours', some: 'Only the agents that were connected', theirAgents: n => n === 1 ? '1 agent' : `${n} agents`,
     everyone: 'Every agent', float: 'Float', unfloat: 'Back to the big window', floatHint: 'Make it a widget: LAS on your desktop',
@@ -438,6 +455,17 @@ html[data-size=icon] .talking { display: none; }
     return b;
   };
 
+  // ── the person at another computer: carry the mic onto them and the recording plays there, raw ──
+  const PERSON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7.5" r="4.5"/><path d="M3.5 22c0-5 3.8-8.5 8.5-8.5s8.5 3.5 8.5 8.5z"/></svg>';
+  const personChip = (env, by, label) => {
+    const a = { name: '@' + env, agent: '', env, remote: true, person: true, by: by.filter(n => n && n !== '*'), color: '#8fe3c9', on_color: '#1f2050' };
+    remoteBy.set(a.name, a);
+    const c = make('span', { className: 'kid remote person', title: T.personOf(env) });
+    c.insertAdjacentHTML('beforeend', PERSON); c.append(label || T.person);
+    c.dataset.name = a.name; return c;
+  };
+  const both = env => localStorage.getItem('las-both:' + env) === '1';
+
   // ── cards ──
   const kidChip = a => {
     const b = inked(make('a', { href: urlOf(a.name), className: 'kid' + (isWorking(a) ? ' live' : ''), textContent: a.name }), a);
@@ -462,6 +490,8 @@ html[data-size=icon] .talking { display: none; }
       isWorking(a) ? taskList(a) : null,
       kids.length ? make('div', { className: 'kids' }, make('span', { className: 'holds', textContent: T.holds }), ...kids.map(kidChip)) : null,
       ctx.kids && a.friends.some(f => f.includes('@')) ? make('div', { className: 'kids' }, ...a.friends.filter(f => f.includes('@')).map(remoteChip)) : null,
+      ctx.kids && a.machines?.length ? make('div', { className: 'kids' }, ...a.machines.map(env => {
+        const c = personChip(env, [a.name], env); c.insertAdjacentHTML('beforeend', GLOBE); return c; })) : null,
       make('footer', {}, stateLine(a))].filter(Boolean));
     el.dataset.sig = cardSig(a, ctx);
     return el;
@@ -586,6 +616,7 @@ html[data-size=icon] .talking { display: none; }
     band('.band.awake', awake, T.awake, { of: true, kids: true });
     band('.band.asleep', asleep, T.asleep, { of: true, kids: true });
     renderRemote();
+    renderInbox();
     $('.empty-society').hidden = !!all.length; $('.empty-society').textContent = T.empty;
   };
 
@@ -603,8 +634,12 @@ html[data-size=icon] .talking { display: none; }
           const c = inked(make('span', { className: 'kid remote', title: T.remoteOf(m.name), textContent: n }), a);
           c.dataset.name = a.name; return c;
         });
-        el.append(make('h3', {}, m.name), make('p', { className: 'desc', textContent: m.total ? T.total : T.some }),
-          chips.length ? make('div', { className: 'kids' }, ...chips) : null,
+        const toggle = make('button', { type: 'button', className: 'both', textContent: T.both, title: T.bothHint });
+        toggle.setAttribute('aria-pressed', String(both(m.name)));
+        toggle.addEventListener('click', () => {
+          const on = !both(m.name); localStorage.setItem('las-both:' + m.name, on ? '1' : '0'); toggle.setAttribute('aria-pressed', String(on)); });
+        el.append(make('h3', {}, m.label && m.label !== m.name ? m.label : m.name), make('p', { className: 'desc', textContent: m.total ? T.total : T.some }),
+          make('div', { className: 'kids' }, personChip(m.name, m.locals || []), ...chips), toggle,
           make('footer', {}, make('span', { className: 'state', textContent: T.theirAgents(m.agents) })));
         el.firstChild.insertAdjacentHTML('beforeend', GLOBE);
         return el;
@@ -622,6 +657,25 @@ html[data-size=icon] .talking { display: none; }
     const sig = JSON.stringify([machines, remote]);
     for (const r of remote) remoteBy.set(r.name, { ...r, remote: true });
     if (grid.dataset.sig !== sig) { grid.dataset.sig = sig; grid.replaceChildren(...cards); }
+  };
+
+  // ── what other people sent the person here (GET /people/audio): it played out loud on arrival; here to hear again ──
+  let inbox = [];
+  const renderInbox = () => {
+    const b = $('.band.inbox', society), box = $('.notes', b), sig = JSON.stringify(inbox.map(n => n.id));
+    b.hidden = !inbox.length;
+    $('h2', b).replaceChildren(T.inbox, make('span', { textContent: String(inbox.length) }));
+    if (box.dataset.sig === sig) return;
+    box.dataset.sig = sig;
+    box.replaceChildren(...inbox.slice(0, 12).map(n => {
+      const when = new Date(n.ts * 1000).toLocaleString(es ? 'es' : 'en', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+      return make('div', { className: 'note' }, make('b', { textContent: n.where }),
+        make('span', { textContent: T.from(when, n.duration_ms ? clock(n.duration_ms / 1000) : '') }),
+        make('audio', { controls: true, preload: 'none', src: `${base}/people/audio/${encodeURIComponent(n.id)}` }));
+    }));
+  };
+  const loadInbox = async () => {
+    try { const r = await fetch(`${base}/people/audio`, { cache: 'no-store' }); if (r.ok) inbox = (await r.json()).audio || []; } catch {}
   };
 
   // ── level 2 ──
@@ -868,11 +922,12 @@ html[data-size=icon] .talking { display: none; }
         // another computer: the small Opus take, sent as one of ours (the backend picks who may talk to it)
         if (!r.small) throw new Error(es ? 'este navegador no comprime audio' : 'this browser cannot compress audio');
         await r.small.done; body = new Blob(r.small.parts, { type: 'audio/webm' }); type = 'audio/webm';
-        extra = `&duration_ms=${Math.round(secs * 1000)}${r.agent.by?.[0] ? '&from=' + encodeURIComponent(r.agent.by[0]) : ''}`;
+        extra = `&duration_ms=${Math.round(secs * 1000)}${r.agent.by?.[0] ? '&from=' + encodeURIComponent(r.agent.by[0]) : ''}`
+          + (!r.agent.person && r.agent.env && both(r.agent.env) ? '&person=1' : '');
       }
       const res = await fetch(`/agents/${encodeURIComponent(r.agent.name)}/voice?origin=home&lang=${es ? 'es' : 'en'}${extra}`, { method: 'POST', headers: { 'content-type': type }, body });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.status);
-      say(r.agent, T.sent(r.agent.name), 'idle', 4500);
+      say(r.agent, r.agent.person ? T.sentPerson(r.agent.env) : T.sent(r.agent.name), 'idle', 4500);
     } catch (err) {
       say(r.agent, T.fail + err.message, 'idle', 8000);
     }
@@ -993,12 +1048,13 @@ html[data-size=icon] .talking { display: none; }
     if ((document.hidden && !floating && !shell) || rec) return;
     try {
       const res = await fetch(`${base}/society/state`, { cache: 'no-store', headers: etag ? { 'If-None-Match': etag } : {} });
-      if (res.status === 304 || !res.ok) return;
+      if (res.status === 304 || !res.ok) { await loadInbox(); if (!current && S.agents) renderInbox(); return; }
       etag = res.headers.get('ETag') || '';
       const spoke = S.locale; S = await res.json();
       if (spoke && S.locale !== spoke) return location.reload();   // `las lang` changed
       byName = new Map(S.agents.map(a => [a.name, a]));
     } catch { return; }
+    await loadInbox();
     if (current && !byName.has(current)) { history.replaceState({}, '', urlOf(null)); return show(null, false); }
     if (current) renderAgent(current); else renderSociety();
   };

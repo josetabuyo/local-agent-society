@@ -360,6 +360,22 @@ def _retire_unless_granted(speak_id: str) -> bool:
     return True
 
 
+def _clip_of(msg: dict):
+    """The recording a queued item carries (`clip`: its path under the audio folder): {mime, data (base64)};
+    None when it carries none, False when it did and the file is gone."""
+    path = msg.get("clip")
+    if not path:
+        return None
+    try:
+        p = Path(path)
+        if not audio_store.inside(p):
+            return False
+        mime = {".webm": "audio/webm", ".ogg": "audio/ogg", ".m4a": "audio/mp4", ".mp4": "audio/mp4"}.get(p.suffix, "audio/webm")
+        return {"mime": mime, "data": base64.b64encode(p.read_bytes()).decode("ascii")}
+    except OSError:
+        return False
+
+
 def _drain_one() -> bool:
     """Pop one speak request, publish it, and block until its widget reports
     playback over (or a safety valve fires). Returns False when the queue was
@@ -375,7 +391,10 @@ def _drain_one() -> bool:
     text  = msg.get("text", "")
     if not text:
         return True
-    if name in muted or _all_muted():
+    clip = _clip_of(msg)
+    if clip is False:
+        return True   # a person's recording that is gone: nothing to play
+    if (name in muted and not clip) or _all_muted():
         # Muted (this agent, or everyone): nothing is said, but the words still go out — silent, so the
         # agent's speech bubble shows them (bubbles are a switch of their own, not part of muting). No
         # voice plays, so there is no turn to wait for: the next clip follows at once.
@@ -387,7 +406,8 @@ def _drain_one() -> bool:
     speak_id = uuid.uuid4().hex
     tag = f"speak {speak_id[:8]} for {name!r}"
     pending = {"started": threading.Event(), "playing": threading.Event(), "done": threading.Event(),
-               "granted": False, "duration_s": None, "name": name, "queued_ts": msg.get("ts")}
+               "granted": False, "duration_s": (msg.get("clip_ms") or 0) / 1000 + 4 if clip else None,
+               "name": name, "queued_ts": msg.get("ts")}
     with _speak_acks_lock:
         _speak_acks[speak_id] = pending
     t0 = time.time()
@@ -406,6 +426,10 @@ def _drain_one() -> bool:
             # "mac" plays in this Mac's widget; "<envName>" on that phone only.
             "route": _reply_route(name),
         }
+        if clip:
+            # a recording one person sent this machine's person (_receive_audio): its words are the announcement,
+            # then the sound itself, played by the same voice window, on this Mac, whatever the agent's mute
+            envelope.update(clip={**clip, "ms": msg.get("clip_ms")}, route="mac")
         if not _vortexia_publish(SPEAK_TOPIC, envelope):
             # vortexia is down (an update restarts it): the clip waits. Dropping it
             # emptied a queue of five in a second (uy-mac, 2026-12-16).
@@ -2143,12 +2167,17 @@ def _society_state_body() -> dict:
         color = _remote_color(r["agent"], r["env"]) or SOCIETY_DEFAULT_COLOR
         r.update(color=color.lower(), on_color=on_color(color))
     try:
-        machines = [{"name": f.get("envName"), "total": _rules_for(f.get("envName")) == _machines.EVERYONE,
+        machines = [{"name": f.get("envName"), "label": f.get("label") or f.get("envName"),
+                     "total": (rules := _rules_for(f.get("envName"))) == _machines.EVERYONE,
+                     "locals": sorted({r.get("local") for r in rules if r.get("local")}),
                      "agents": len(names := _remote_agents(f.get("envName"))), "names": names,
                      "last_seen": (f.get("lastSeen") or {}).get("at")}
                     for f in _machine_control.machines() if f.get("envName")]
     except Exception:
         machines = []
+    # A computer linked to chosen agents (javi-dev ↔ dev-LAS) is a friend of each of them: their cards show it.
+    for a in agents:
+        a["machines"] = [m["name"] for m in machines if not m["total"] and a["name"] in m["locals"]]
     return {"env": os.environ.get("VORTEXIA_ENV_NAME") or None,
             "remote": sorted(remote.values(), key=lambda r: (r["env"], r["agent"].casefold())),
             "machines": sorted(machines, key=lambda m: m["name"]),
@@ -2794,8 +2823,11 @@ async def _send_remote_audio(to: str, request: Request, about: str | None) -> di
     if origin and not re.fullmatch(LOCAL_ORIGIN, origin):
         raise HTTPException(403, "only this machine's pages can send voice")
     agent, _, env = to.partition("@")
-    if not agent or not env:
-        raise HTTPException(422, "name the agent as Agent@computer")
+    if not env:
+        raise HTTPException(422, "name the agent as Agent@computer, or the person there as @computer")
+    # `@computer` is the person at that computer: the recording plays out loud there, for them, raw. `?person=1` on
+    # an agent sends it to both. It travels inside a message to one of that computer's agents, as always.
+    person = not agent or request.query_params.get("person") in ("1", "true")
     mime = (request.headers.get("content-type") or "").split(";")[0].strip()
     if mime not in ("audio/webm", "audio/ogg", "audio/mp4"):
         raise HTTPException(415, "to another computer the recording goes compressed: audio/webm, audio/ogg or audio/mp4")
@@ -2810,20 +2842,26 @@ async def _send_remote_audio(to: str, request: Request, about: str | None) -> di
     sender = (q.get("from") or "").strip()
     if sender not in registry:
         sender = next((r.get("local") for r in _rules_for(env) if r.get("local") in registry), None) or "System"
+    carrier = agent
+    if not carrier:
+        names = _remote_agents(env)
+        allowed = [r.get("remote") for r in _rules_for(env)]
+        ok = [n for n in names if "*" in allowed or n in allowed]
+        carrier = "System" if "System" in ok else (ok[0] if ok else ("System" if "System" in names or not names else names[0]))
     me = _me().get("name") or "local"
     try:
         duration_ms = int(float(q.get("duration_ms") or 0)) or None
     except ValueError:
         duration_ms = None
-    payload = {"v": 1, "to": agent, "sender": f"{sender}@{me}", "mime": mime, "lang": (q.get("lang") or "")[:16] or None,
+    payload = {"v": 1, "to": agent or None, "person": person, "sender": f"{sender}@{me}", "mime": mime, "lang": (q.get("lang") or "")[:16] or None,
                "duration_ms": duration_ms, "about": about, "data": base64.b64encode(body).decode("ascii")}
     spanish = str(_agent_config(sender, registry).get("locale") or "").lower().startswith("es")
     head = (f"🎙 Audio de {sender}@{me} — LAS te lo entrega como mensaje de audio." if spanish
             else f"🎙 Audio from {sender}@{me} — LAS hands it to you as an audio message.")
     text = f"{head}\n{AUDIO_MARK}{json.dumps(payload, ensure_ascii=False)}"
-    result = _route_send(to=to, scope=None, message=text, source="agent", sender=sender)
-    logger.info(f"[audio] → {to} as {sender}: {len(body) // 1024} KB {mime}")
-    return {"ok": True, "to": to, "from": sender, "bytes": len(body), "delivered": result.get("injected")}
+    result = _route_send(to=f"{carrier}@{env}", scope=None, message=text, source="agent", sender=sender)
+    logger.info(f"[audio] → {to}{' (+ person)' if person and agent else ''} as {sender} via {carrier}@{env}: {len(body) // 1024} KB {mime}")
+    return {"ok": True, "to": to, "person": person, "from": sender, "bytes": len(body), "delivered": result.get("injected")}
 
 
 _audio_seen: dict[str, float] = {}
@@ -2854,6 +2892,14 @@ def _receive_audio(envelope: dict) -> None:
     if to not in load_json(REGISTRY_FILE, {}) or len(data) > 4 * REMOTE_AUDIO_MAX_BYTES:
         return
     mime = p.get("mime") if p.get("mime") in ("audio/webm", "audio/ogg", "audio/mp4") else "audio/webm"
+    sender = str(p.get("sender") or "")
+    if p.get("person"):
+        try:
+            _play_for_person(data, mime, sender=sender, carrier=to, duration_ms=p.get("duration_ms"), lang=p.get("lang"))
+        except Exception as exc:
+            logger.warning(f"[audio] the recording for this computer's person from {sender} could not be kept: {exc}")
+    if "to" in p and not p.get("to"):
+        return   # for the person only: no agent hears it
     try:
         audio = audio_store.save_upload(to, data, mime)
         for k in ("lang", "duration_ms"):
@@ -2863,6 +2909,62 @@ def _receive_audio(envelope: dict) -> None:
         _deliver_audio(to, audio, origin="remote", via=str(p.get("sender") or "") or None, about=about)
     except Exception as exc:
         logger.warning(f"[audio] {to}: could not deliver the recording from {p.get('sender')}: {exc}")
+
+
+PERSON_AUDIO = "people"   # the audio folder's own corner for recordings one person sent another (not an agent's)
+PERSON_LOG = DATA_DIR / "person-audio.json"
+PERSON_LOG_MAX = 50
+
+
+def _sender_label(sender: str) -> str:
+    """Who sent it, as this computer knows that computer: its label here (`las machines`), else its name."""
+    agent, _, env = sender.partition("@")
+    for f in _machine_control.machines():
+        if f.get("envName") == env:
+            return f.get("label") or env
+    return env or agent or "?"
+
+
+def _play_for_person(data: bytes, mime: str, *, sender: str, carrier: str, duration_ms=None, lang=None) -> dict:
+    """A recording for the person at this computer: kept beside the agents' ones, listed for the LAS page
+    (GET /people/audio), and queued to play out loud — announced by `carrier`'s voice, then the sound itself."""
+    audio = audio_store.save_upload(PERSON_AUDIO, data, mime)
+    where = _sender_label(sender)
+    try:
+        ms = int(duration_ms) if duration_ms else None
+    except (TypeError, ValueError):
+        ms = None
+    entry = {"id": Path(audio["path"]).stem, "path": audio["path"], "mime": mime, "from": sender, "where": where,
+             "duration_ms": ms, "lang": lang, "ts": time.time()}
+    with _queue_lock:
+        log = [e for e in load_json(PERSON_LOG, []) if isinstance(e, dict)]
+        save_json(PERSON_LOG, ([entry] + log)[:PERSON_LOG_MAX])
+    spanish = str(_agent_config(carrier, load_json(REGISTRY_FILE, {})).get("locale") or "es").lower().startswith("es")
+    text = f"Audio para vos, desde {where}." if spanish else f"A voice message for you, from {where}."
+    with _queue_lock:
+        queue = load_json(QUEUE_FILE, [])
+        queue.append({"text": text, "name": carrier, "ts": time.time(), "clip": audio["path"], "clip_ms": ms})
+        save_json(QUEUE_FILE, queue)
+    logger.info(f"[audio] for the person here, from {sender}: {audio['path']}")
+    return entry
+
+
+@app.get("/people/audio")
+@app.get("/device/people/audio")
+def person_audio_list():
+    """The recordings other people sent the person at this computer, newest first (the LAS page lists them)."""
+    rows = [e for e in load_json(PERSON_LOG, []) if isinstance(e, dict) and Path(e.get("path") or "").is_file()]
+    return {"audio": [{k: e.get(k) for k in ("id", "from", "where", "duration_ms", "lang", "ts", "mime")} for e in rows]}
+
+
+@app.get("/people/audio/{rid}")
+@app.get("/device/people/audio/{rid}")
+def person_audio_file(rid: str):
+    from fastapi.responses import FileResponse
+    for e in load_json(PERSON_LOG, []):
+        if isinstance(e, dict) and e.get("id") == rid and audio_store.inside(e.get("path") or ""):
+            return FileResponse(e["path"], media_type=e.get("mime") or "audio/webm")
+    raise HTTPException(404, "no such recording")
 
 
 def _maintain_audio_later(agent: str) -> None:

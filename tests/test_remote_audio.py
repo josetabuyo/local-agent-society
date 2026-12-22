@@ -88,3 +88,36 @@ def test_a_recording_dropped_on_a_block_says_what_it_is_about(main):
     (kw,) = main._sent
     assert "Habla sobre esto" in kw["message"] and "| paso | estado |" in kw["message"]
     assert kw["audio"]["about"] == "[Ana — Plan]\n| paso | estado |"
+
+
+def test_a_recording_for_the_person_at_another_computer_rides_one_of_its_agents(main, monkeypatch):
+    monkeypatch.setattr(main, "_rules_for", lambda env: [{"local": "dev-LAS", "remote": "*"}])
+    monkeypatch.setattr(main, "_remote_agents", lambda env: ["LasDev", "System"])
+    c = TestClient(main.app)
+    r = c.post("/agents/@javi-dev/voice?from=dev-LAS&duration_ms=3000", content=OPUS, headers={"content-type": "audio/webm"})
+    assert r.status_code == 200 and r.json()["person"] is True
+    payload = json.loads(main._sent[-1]["message"].split(main.AUDIO_MARK, 1)[1])
+    assert main._sent[-1]["to"] == "System@javi-dev", "carried by that computer's System"
+    assert payload["person"] is True and payload["to"] is None, "for the person only: no agent there hears it"
+    c.post("/agents/LasDev@javi-dev/voice?person=1", content=OPUS, headers={"content-type": "audio/webm"})
+    both = json.loads(main._sent[-1]["message"].split(main.AUDIO_MARK, 1)[1])
+    assert main._sent[-1]["to"] == "LasDev@javi-dev" and both["to"] == "LasDev" and both["person"] is True
+
+
+def test_a_recording_for_the_person_here_plays_out_loud_and_is_listed(main, tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "QUEUE_FILE", tmp_path / "queue.json")
+    monkeypatch.setattr(main, "PERSON_LOG", tmp_path / "person-audio.json")
+    monkeypatch.setattr(main._machine_control, "machines", lambda: [{"envName": "ba-mac", "label": "José"}])
+    payload = {"v": 1, "to": None, "person": True, "sender": "dev-LAS@ba-mac", "mime": "audio/webm",
+               "duration_ms": 3000, "data": base64.b64encode(OPUS).decode()}
+    main._receive_audio({"id": "p1", "to": "Ana", "text": main.AUDIO_MARK + json.dumps(payload)})
+    assert main._sent == [], "no agent gets it"
+    (item,) = main.load_json(main.QUEUE_FILE, [])
+    assert item["name"] == "Ana" and "José" in item["text"] and Path(item["clip"]).read_bytes() == OPUS
+    clip = main._clip_of(item)
+    assert base64.b64decode(clip["data"]) == OPUS and clip["mime"] == "audio/webm"
+    c = TestClient(main.app)
+    (row,) = c.get("/people/audio").json()["audio"]
+    assert row["where"] == "José" and c.get(f"/people/audio/{row['id']}").content == OPUS
+    from backend import speech_digest
+    assert speech_digest.due([item, {**item, "clip": None}], 1e12, 1, 0) == {"Ana": [1]}, "a recording is never digested"

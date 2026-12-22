@@ -134,7 +134,10 @@ function voiceFor(name, info, text) {
 async function speak(env) {
   const name = env.to;
   const prefs = await voice.prefs(name).catch(() => ({}));
-  if (prefs.mute) return ack(env, 'skipped', 'muted');
+  // A recording one person sent the person here (backend _play_for_person): the agent's voice only announces it,
+  // so muting that agent never swallows it; then the sound itself plays, raw.
+  const clip = env.clip && env.clip.data ? env.clip : null;
+  if (prefs.mute && !clip) return ack(env, 'skipped', 'muted');
   // Read every time: `las lang` changes every agent's language and voice at once.
   const info = await voice.agentInfo(name).catch(() => null) || {};
   const want = voiceFor(name, info, env.text);
@@ -153,15 +156,23 @@ async function speak(env) {
   if (!result || !result.ok) return ack(env, 'skipped', 'synthesis-failed');
   // Answer where the human spoke last: a phone plays it there (main handed it the clip), not this Mac.
   if (route !== 'mac') return ack(env, 'skipped', 'routed-to-device');
-  if ((await voice.prefs(name).catch(() => ({}))).mute) return ack(env, 'skipped', 'muted');
+  if (!clip && (await voice.prefs(name).catch(() => ({}))).mute) return ack(env, 'skipped', 'muted');
   const url = URL.createObjectURL(new Blob([result.wav], { type: 'audio/wav' }));
   const audio = new Audio(url);
+  let after = null;   // the recording, once the announcement is over
+  if (clip) {
+    try {
+      const bytes = Uint8Array.from(atob(clip.data), (c) => c.charCodeAt(0));
+      after = new Audio(URL.createObjectURL(new Blob([bytes], { type: clip.mime || 'audio/webm' })));
+    } catch { log('warn', `${name}: a person's recording could not be read`); }
+  }
   // All of LAS's volume, times this agent's own (its wheel: Volume).
   audio.own = Number.isFinite(prefs.volume) ? Math.max(0, Math.min(1, prefs.volume)) : 1;
   audio.volume = volume * audio.own;
   await released();          // never over a recording
   await quietRoom(name, prefs);   // nor over someone talking in the room
-  if (!(await mayPlay(env, await durationOf(audio)))) {
+  const said = await durationOf(audio);
+  if (!(await mayPlay(env, after ? (said || 0) + (Number(clip.ms) || 30000) : said))) {
     URL.revokeObjectURL(url);
     log('warn', `${name}: clip refused by the queue (its turn ended) — not played over the next voice`);
     return undefined;
@@ -171,19 +182,34 @@ async function speak(env) {
     const finish = (phase, reason) => {
       if (over) return;
       over = true;
-      if (current && current.audio === audio) current = null;
+      if (current && (current.audio === audio || current.audio === after)) current = null;
       URL.revokeObjectURL(url);
+      if (after) URL.revokeObjectURL(after.src);
       ack(env, phase, reason);
       resolve();
     };
+    const play = (a) => {
+      a.own = audio.own; a.volume = volume * a.own;
+      current = {
+        name,
+        audio: a,
+        stop: () => { a.pause(); finish('skipped', 'muted'); },
+        resume: () => a.play().catch(() => finish('skipped', 'play-rejected')),
+      };
+      if (!held) current.resume();
+    };
+    audio.addEventListener('ended', () => (after ? play(after) : finish('done')));
+    audio.addEventListener('error', () => (after ? play(after) : finish('skipped', 'playback-error')));
+    if (after) {
+      after.addEventListener('ended', () => finish('done'));
+      after.addEventListener('error', () => finish('skipped', 'playback-error'));
+    }
     current = {
       name,
       audio,
       stop: () => { audio.pause(); finish('skipped', 'muted'); },
       resume: () => audio.play().catch(() => finish('skipped', 'play-rejected')),
     };
-    audio.addEventListener('ended', () => finish('done'));
-    audio.addEventListener('error', () => finish('skipped', 'playback-error'));
     if (!held) current.resume();
   });
 }
