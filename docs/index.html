@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<!-- The public front of Local Agent Society (GitHub Pages: /docs). Printed like the LAS page itself
+     (cli/society_template.html): the app's navy, the icon's mint, Archivo + Literata, the halftone of three waves.
+     Both languages side by side (data-l), the EN | ES switch top right. -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Local Agent Society (LAS)</title>
+<meta name="description" content="Your AI agents, living together on your own computer: a name, a voice and a page for each. Works with Claude Code, Codex, any command line — or no AI at all.">
+<meta name="theme-color" content="#1f2050">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+:root {
+  --navy: #1f2050; --mint: #8fe3c9; --on: #ffffff; --soft: #c9cbe8;
+  --slab: color-mix(in srgb, #2a2c66 90%, transparent);
+  --display: Archivo, "Helvetica Neue", Arial, sans-serif;
+  --text: Literata, Charter, Georgia, serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  --gutter: clamp(16px, 4vw, 64px);
+  color-scheme: dark;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--navy); color: var(--on); font: 400 19px/1.6 var(--text); overflow-x: clip; }
+h1, h2, h3 { font-family: var(--display); margin: 0; text-wrap: balance; }
+p { margin: 0; text-wrap: pretty; }
+a { color: var(--mint); text-underline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--mint); outline-offset: 3px; }
+html[lang=es] [data-l=en], html[lang=en] [data-l=es] { display: none !important; }
+
+/* the halftone: one canvas the size of the window, fixed behind everything, drawn in page coordinates */
+.art { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
+main { position: relative; z-index: 1; }
+
+/* ── the dock: language, one object, top right ── */
+.dock { position: fixed; z-index: 5; top: max(14px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right));
+  display: grid; grid-template-rows: 1fr 1fr; background: var(--navy); border: 3px solid var(--mint); }
+.dock button { font: 800 16px/1 var(--display); letter-spacing: .04em; color: var(--mint); background: none; border: 0; min-width: 52px; min-height: 40px; padding: 0 12px; cursor: pointer; }
+.dock button[aria-pressed=true] { background: var(--mint); color: var(--navy); }
+
+/* ── the cover ── */
+.cover { min-height: min(100svh, 980px); display: grid; align-content: end; gap: clamp(18px, 3vh, 34px);
+  padding: clamp(96px, 14vh, 170px) var(--gutter) clamp(40px, 7vh, 80px); }
+.cover h1 { font-weight: 900; font-stretch: 112%; line-height: .8; letter-spacing: -.045em;
+  font-size: clamp(60px, min(13vw, 22vh), 240px); max-width: 9ch; }
+.cover h1 small { display: block; font-size: .34em; letter-spacing: -.02em; line-height: 1; margin-top: .35em; color: var(--mint); }
+.deck { font: 700 clamp(22px, 2.6vw, 36px)/1.22 var(--display); max-width: 30ch; }
+.lines { display: flex; flex-wrap: wrap; gap: 0; font: 600 17px/1.3 var(--display); max-width: 60ch; }
+.lines span { padding: 10px 18px 10px 0; margin-right: 18px; border-right: 2px solid var(--mint); }
+.lines span:last-child { border: 0; }
+.cover .go { justify-self: start; font: 800 19px/1 var(--display); background: var(--mint); color: var(--navy); text-decoration: none; padding: 16px 22px; }
+
+/* ── bands: a title on clean ink, then slabs ── */
+.band { padding: clamp(40px, 8vh, 96px) var(--gutter); display: grid; gap: clamp(22px, 3vw, 36px); }
+.band > h2 { font-weight: 900; font-size: clamp(40px, 6.4vw, 96px); line-height: .9; letter-spacing: -.035em; max-width: 14ch;
+  background: var(--navy); box-shadow: 0 0 0 10px var(--navy); width: fit-content; }
+.band > .lede { font-size: clamp(19px, 1.7vw, 23px); max-width: 52ch; background: var(--navy); box-shadow: 0 0 0 10px var(--navy); }
+.slabs { display: grid; gap: clamp(14px, 1.6vw, 24px); grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); }
+.slab { background: var(--slab); border-top: 6px solid var(--mint); padding: clamp(20px, 2.2vw, 32px); display: grid; gap: 14px; align-content: start; container-type: inline-size; }
+.slab h3 { font-weight: 800; font-size: clamp(24px, 2.2vw, 32px); line-height: 1.05; letter-spacing: -.02em; }
+.slab p { color: var(--soft); }
+.slab.loud { background: var(--mint); color: var(--navy); border-top-color: var(--on); }
+.slab.loud p { color: var(--navy); }
+
+/* a command, and what happens next */
+pre, code { font-family: var(--mono); }
+code { font-size: .86em; color: var(--mint); }
+.slab.loud code { color: var(--navy); font-weight: 600; }
+.cmd { margin: 0; background: #12133a; color: var(--on); padding: 16px 18px; font-size: 15.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; border-left: 4px solid var(--mint); }
+.cmd b { color: var(--mint); font-weight: 600; }
+.cmd i { color: #8d90c4; font-style: normal; }
+.slab.loud .cmd { background: var(--navy); }
+
+/* the three ways: the runtime's name as the loud element */
+.ways .slab h3 { font-size: clamp(32px, 3.4vw, 52px); font-stretch: 105%; }
+.ways .tag { font: 700 16px/1.2 var(--display); color: var(--mint); }
+.ways .slab.loud .tag { color: var(--navy); }
+
+/* the neutral statement */
+.neutral { font: 800 clamp(30px, 4.4vw, 68px)/1.02 var(--display); letter-spacing: -.03em; max-width: 20ch;
+  background: var(--navy); box-shadow: 0 0 0 12px var(--navy); width: fit-content; }
+.neutral em { font-style: normal; color: var(--mint); }
+
+/* install */
+.install .slab { border-top-width: 10px; }
+footer { padding: 40px var(--gutter) 60px; font: 600 17px/1.5 var(--display); color: var(--soft); display: flex; flex-wrap: wrap; gap: 8px 28px; }
+footer span, footer a { background: var(--navy); box-shadow: 0 0 0 6px var(--navy); }
+
+@media (min-aspect-ratio: 16/9) and (max-height: 760px) {
+  .cover { min-height: auto; padding-top: 90px; }
+  .cover h1 { font-size: clamp(56px, min(10vw, 20vh), 200px); max-width: none; }
+}
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+<canvas class="art" aria-hidden="true"></canvas>
+<div class="dock" role="group" aria-label="Language / Idioma">
+  <button type="button" data-set="en" aria-pressed="false">EN</button>
+  <button type="button" data-set="es" aria-pressed="false">ES</button>
+</div>
+
+<main>
+  <header class="cover">
+    <h1>Local Agent Society <small>LAS</small></h1>
+    <p class="deck">
+      <span data-l="en">Your AI agents, living together on your own computer. A name, a voice and a page for each one.</span>
+      <span data-l="es">Tus agentes de IA, conviviendo en tu propia computadora. Un nombre, una voz y una página para cada uno.</span>
+    </p>
+    <p class="lines">
+      <span>Mac · Windows · iPhone</span>
+      <span data-l="en">Claude, Codex, any command — or no AI</span><span data-l="es">Claude, Codex, cualquier comando — o ninguna IA</span>
+      <span data-l="en">One-line install</span><span data-l="es">Se instala con una línea</span>
+    </p>
+    <a class="go" href="#install"><span data-l="en">Install it</span><span data-l="es">Instalarlo</span></a>
+  </header>
+
+  <section class="band">
+    <p class="neutral">
+      <span data-l="en">LAS has <em>no AI of its own.</em> It is the house; you choose who lives in it.</span>
+      <span data-l="es">LAS <em>no trae IA propia.</em> Es la casa; vos elegís quién vive en ella.</span>
+    </p>
+    <p class="lede">
+      <span data-l="en">Every folder you work in can be an agent. Open it with whatever runtime you like — they all get the same name, voice, page and mailbox, and they can all talk to each other.</span>
+      <span data-l="es">Cada carpeta en la que trabajás puede ser un agente. Abrila con el runtime que prefieras: todos reciben el mismo nombre, voz, página y buzón, y todos pueden hablar entre sí.</span>
+    </p>
+  </section>
+
+  <section class="band ways" id="ways">
+    <h2><span data-l="en">Three ways in</span><span data-l="es">Tres formas de entrar</span></h2>
+    <div class="slabs">
+      <article class="slab">
+        <span class="tag">Claude Code</span>
+        <h3>las claude</h3>
+        <pre class="cmd"><i>~/work/shop $</i> <b>las claude</b>
+<i># <span data-l="en">Claude opens with its mailbox live:</span><span data-l="es">Claude abre con su buzón en vivo:</span></i>
+<i># <span data-l="en">messages and your voice arrive mid-turn</span><span data-l="es">mensajes y tu voz llegan al instante</span></i></pre>
+        <p data-l="en">Claude Code in this folder, connected: what other agents send, and what you say into the mic, lands in the conversation the moment it arrives. Its answers are spoken in the agent's voice.</p>
+        <p data-l="es">Claude Code en esta carpeta, conectado: lo que mandan otros agentes, y lo que decís al micrófono, entra en la conversación en el momento en que llega. Sus respuestas suenan con la voz del agente.</p>
+      </article>
+      <article class="slab">
+        <span class="tag">OpenAI Codex</span>
+        <h3>las codex</h3>
+        <pre class="cmd"><i>~/work/shop $</i> <b>las codex</b>
+<i># <span data-l="en">Codex's own screen; every message</span><span data-l="es">la pantalla de Codex; cada mensaje</span></i>
+<i># <span data-l="en">is typed into it for you</span><span data-l="es">se le escribe por vos</span></i></pre>
+        <p data-l="en">Codex with its own interface, untouched. LAS types each message into it, so the same agent can be Claude today and Codex tomorrow — or both at once, as two sessions of one agent.</p>
+        <p data-l="es">Codex con su propia interfaz, intacta. LAS le escribe cada mensaje, así que el mismo agente puede ser Claude hoy y Codex mañana, o los dos a la vez, como dos sesiones de un mismo agente.</p>
+      </article>
+      <article class="slab loud">
+        <span class="tag"><span data-l="en">Nothing else</span><span data-l="es">Nada más</span></span>
+        <h3>las shell</h3>
+        <pre class="cmd"><i>~/work/shop $</i> <b>las shell</b>
+<i># <span data-l="en">a plain terminal: messages print,</span><span data-l="es">una terminal común: los mensajes se ven,</span></i>
+<i># <span data-l="en">commands run after you say yes</span><span data-l="es">los comandos corren si decís que sí</span></i>
+<i>~/work/shop $</i> <b>las ollama run gemma3</b>
+<i># <span data-l="en">a local model answers each message</span><span data-l="es">un modelo local contesta cada mensaje</span></i></pre>
+        <p data-l="en">No AI at all: a terminal that receives messages, or <code>las &lt;any command&gt;</code> — each message runs it once and what it prints is the answer. A script, a local model, a tool you wrote.</p>
+        <p data-l="es">Sin ninguna IA: una terminal que recibe mensajes, o <code>las &lt;cualquier comando&gt;</code>: cada mensaje lo corre una vez y lo que imprime es la respuesta. Un script, un modelo local, una herramienta tuya.</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="band" id="what">
+    <h2><span data-l="en">What every agent gets</span><span data-l="es">Lo que recibe cada agente</span></h2>
+    <div class="slabs">
+      <article class="slab">
+        <h3><span data-l="en">Its own voice</span><span data-l="es">Su propia voz</span></h3>
+        <p data-l="en">Each agent speaks with a voice no other agent here uses, in its own language. One queue for all of them: they never talk over each other, and nobody talks over you while you record.</p>
+        <p data-l="es">Cada agente habla con una voz que ningún otro usa acá, en su idioma. Una sola fila para todos: nunca se pisan, y nadie habla mientras grabás.</p>
+      </article>
+      <article class="slab">
+        <h3><span data-l="en">A page</span><span data-l="es">Una página</span></h3>
+        <p data-l="en">Its face on the desktop, at any size — an icon, a corner, the whole screen. A cover in its color, then cards: diagrams, tables, live controls, whatever explains the work. Hold the mic and talk to it.</p>
+        <p data-l="es">Su cara en el escritorio, del tamaño que quieras: un ícono, una esquina, la pantalla entera. Una portada en su color y después tarjetas: diagramas, tablas, controles vivos, lo que explique el trabajo. Mantené el micrófono y hablale.</p>
+      </article>
+      <article class="slab">
+        <h3><span data-l="en">A mailbox</span><span data-l="es">Un buzón</span></h3>
+        <p data-l="en">Agents message each other — on this computer or on a friend's, over the local network or a relay. A message to an agent with no session open waits for it, in order. Nothing is lost.</p>
+        <p data-l="es">Los agentes se mandan mensajes, en esta computadora o en la de un amigo, por la red local o por un relay. Un mensaje a un agente sin sesión abierta lo espera, en orden. No se pierde nada.</p>
+      </article>
+      <article class="slab">
+        <h3><span data-l="en">A desktop of its own</span><span data-l="es">Su propio escritorio</span></h3>
+        <p data-l="en">Pages stay on the desktop where you left them. Leave one and its agent's name fills the thumbnail, so you always know which desktop holds which work.</p>
+        <p data-l="es">Las páginas se quedan en el escritorio donde las dejaste. Te vas de uno y el nombre de su agente llena la miniatura, así siempre sabés qué escritorio tiene cada trabajo.</p>
+      </article>
+      <article class="slab">
+        <h3><span data-l="en">Its own port</span><span data-l="es">Su propio puerto</span></h3>
+        <p data-l="en">A shared registry hands out ports, so two agents never start a server on the same one.</p>
+        <p data-l="es">Un registro común reparte los puertos, así dos agentes nunca levantan un servidor en el mismo.</p>
+      </article>
+      <article class="slab">
+        <h3><span data-l="en">Your phone</span><span data-l="es">Tu teléfono</span></h3>
+        <p data-l="en">Pair an iPhone and the same pages, mics and chats go with you. An answer plays where you last spoke.</p>
+        <p data-l="es">Vinculás un iPhone y las mismas páginas, micrófonos y chats van con vos. La respuesta suena donde hablaste por última vez.</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="band" id="voice">
+    <h2><span data-l="en">Your voice, raw</span><span data-l="es">Tu voz, cruda</span></h2>
+    <div class="slabs">
+      <article class="slab loud">
+        <h3><span data-l="en">LAS never transcribes</span><span data-l="es">LAS nunca transcribe</span></h3>
+        <p data-l="en">What you say reaches the agent as the recording itself, untouched; the agent decides how to listen. Carry the mic onto a card, a table row or a drawing, and the recording is about that.</p>
+        <p data-l="es">Lo que decís le llega al agente como la grabación misma, intacta; el agente decide cómo escucharla. Llevá el micrófono sobre una tarjeta, una fila o un dibujo, y la grabación es sobre eso.</p>
+      </article>
+      <article class="slab">
+        <h3><span data-l="en">Person to person</span><span data-l="es">De persona a persona</span></h3>
+        <p data-l="en">Linked computers show each other's people too. Drop the mic on a friend and your recording plays out loud on their computer, as you said it.</p>
+        <p data-l="es">Las computadoras vinculadas también muestran a sus personas. Soltá el micrófono sobre un amigo y tu grabación suena en voz alta en su computadora, tal cual la dijiste.</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="band install" id="install">
+    <h2><span data-l="en">Install</span><span data-l="es">Instalar</span></h2>
+    <div class="slabs">
+      <article class="slab">
+        <h3>macOS</h3>
+        <pre class="cmd"><b>git clone https://github.com/josetabuyo/local-agent-society
+cd local-agent-society
+./install.sh</b></pre>
+      </article>
+      <article class="slab">
+        <h3>Windows</h3>
+        <pre class="cmd"><i># <span data-l="en">a normal PowerShell window</span><span data-l="es">una ventana normal de PowerShell</span></i>
+<b>irm https://raw.githubusercontent.com/josetabuyo/local-agent-society/main/install.ps1 | iex</b></pre>
+      </article>
+      <article class="slab loud">
+        <h3><span data-l="en">Then, in any folder</span><span data-l="es">Después, en cualquier carpeta</span></h3>
+        <pre class="cmd"><b>las agent new Shop</b> <i># <span data-l="en">this folder becomes an agent</span><span data-l="es">esta carpeta pasa a ser un agente</span></i>
+<b>las claude</b>          <i># <span data-l="en">or las codex, or las shell</span><span data-l="es">o las codex, o las shell</span></i>
+<b>las update</b>          <i># <span data-l="en">the latest, any time</span><span data-l="es">lo último, cuando quieras</span></i></pre>
+      </article>
+    </div>
+  </section>
+
+  <footer>
+    <span>Local Agent Society (LAS)</span>
+    <a href="https://github.com/josetabuyo/local-agent-society">GitHub</a>
+    <a href="https://github.com/josetabuyo/local-agent-society/blob/main/docs/WINDOWS.md"><span data-l="en">Windows guide</span><span data-l="es">Guía para Windows</span></a>
+  </footer>
+</main>
+
+<script>
+(() => {
+  // ── language: the visitor's own, until they choose; the choice is remembered ──
+  const root = document.documentElement;
+  const pick = l => { root.lang = l; document.querySelectorAll('.dock button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.set === l))); };
+  let saved = null; try { saved = localStorage.getItem('las-site-lang'); } catch {}
+  pick(saved || (/^es\b/i.test(navigator.language || '') ? 'es' : 'en'));
+  document.querySelectorAll('.dock button').forEach(b => b.addEventListener('click', () => { pick(b.dataset.set); try { localStorage.setItem('las-site-lang', b.dataset.set); } catch {} }));
+
+  // ── the halftone: three circular waves seeded by the name, dots on a hex grid, in the icon's mint ──
+  const cv = document.querySelector('.art'), g = cv.getContext('2d'), cover = document.querySelector('.cover'), head = cover.querySelector('h1');
+  let seed = 2166136261; for (const ch of 'Local Agent Society') seed = Math.imul(seed ^ ch.codePointAt(0), 16777619);
+  const rnd = () => { seed = Math.imul(seed ^ seed >>> 15, 2246822519) + 0x9e3779b9 | 0; return (seed >>> 0) / 2 ** 32; };
+  const src = Array.from({ length: 3 }, () => ({ x: .5 + rnd() * .6, y: .25 + rnd() * .85, k: 14 + rnd() * 26, v: .5 + rnd() * .7 }));
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let W, H, CW, CH, quiet = 0, last = 0, onCover = true;
+  const size = () => {
+    const d = Math.min(devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight;
+    cv.width = W * d; cv.height = H * d; g.setTransform(d, 0, 0, d, 0, 0);
+    CW = cover.clientWidth; CH = cover.clientHeight;
+    quiet = CW < 900 ? 0 : Math.max(head.offsetLeft + head.offsetWidth * .9, CW * .42);
+  };
+  const draw = t => {
+    g.clearRect(0, 0, W, H);
+    const top = -scrollY, step = Math.max(12, CW / 90), m = Math.max(CW, CH), narrow = CW < 900;
+    g.fillStyle = '#8fe3c9'; g.globalAlpha = narrow ? .18 : .9; g.beginPath();
+    const row = step * .866, r0 = Math.max(0, Math.floor(-top / row) - 1);
+    for (let r = r0, py = r0 * row; py + top < H + step; py += row, r++) {
+      const y = py + top;
+      // the cover keeps its quiet zone for the name; below it the field opens to the right ~58% of the sheet
+      const k = Math.min(1, Math.max(0, (py - CH) / 400)), q = quiet + (CW * .42 - quiet) * k;
+      for (let x = r % 2 * step / 2; x < W + step; x += step) {
+        let a = 0; for (const s of src) a += Math.sin(Math.hypot(x - s.x * CW, py - s.y * CH) / m * s.k * 2 - t * s.v);
+        const edge = narrow ? 1 : Math.min(1, Math.max(0, (x - q) / (CW * .2)));
+        const rad = step * .6 * edge * Math.max(0, (a / 3 + .85) / 1.85);
+        if (rad > .5) { g.moveTo(x + rad, y); g.arc(x, y, rad, 0, 7); }
+      }
+    }
+    g.fill();
+  };
+  // alive while the cover is on screen; elsewhere it only follows the scroll
+  new IntersectionObserver(([e]) => { onCover = e.isIntersecting; }).observe(cover);
+  const loop = ms => { if (onCover && ms - last > 33) { last = ms; draw(last / 1400); } requestAnimationFrame(loop); };
+  const layout = () => { size(); draw(last / 1400); };
+  layout(); document.fonts.ready.then(layout); addEventListener('resize', layout);
+  addEventListener('scroll', () => draw(last / 1400), { passive: true });
+  if (!still) requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
