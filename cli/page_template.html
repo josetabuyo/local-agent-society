@@ -50,6 +50,12 @@ img, video, svg, canvas, iframe { display: block; max-width: 100%; }
 .masthead { font-weight: 900; font-stretch: 100%; line-height: .8; letter-spacing: -.03em; white-space: nowrap; font-size: 15vw; padding: clamp(24px, 4vw, 52px) var(--gutter) 0; text-wrap: nowrap; }
 .cover-text { align-self: end; margin-top: var(--clear, 0px); width: min(100%, 660px); padding: clamp(40px, 7svh, 96px) var(--gutter) clamp(28px, 4vw, 56px); display: grid; gap: 20px; }
 .cover-text .deck { font: 700 clamp(26px, 3vw, 42px)/1.1 var(--display); letter-spacing: -.02em; text-wrap: balance; }
+.cover .keep-on { justify-self: start; margin: 0 var(--gutter) clamp(28px, 4vw, 56px); display: inline-flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 20px 0 16px;
+  color: inherit; box-shadow: inset 0 0 0 2.5px currentColor; font: 800 17px/1 var(--display); letter-spacing: -.01em; }
+.cover .keep-on:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+.cover .keep-on:disabled { opacity: .7; cursor: progress; }
+.cover .keep-on svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; flex: none; }
+html:is([data-size=icon], [data-size=title], [data-size=notice]) .cover .keep-on { display: none; }
 .goals { list-style: none; margin: 6px 0 0; padding: 0; font: 500 18px/1.4 var(--display); }
 .goals li { padding: 11px 0; border-top: 2px solid currentColor; }
 .goals:not(:has(li)) { display: none; }
@@ -295,6 +301,24 @@ html[data-shell] :is(.cover, .card > header) { cursor: default; -webkit-user-sel
 
   // The name fills the cover, whatever its length.
   const head = $('.masthead'), cover = $('.cover');
+  // "Continue the project": a terminal in this agent's folder already picking up its last Claude conversation. Its own
+  // window opens it (lasShell); inside the LAS window's zoom the LAS window does (lasContinue). A browser can't.
+  const keepOn = (() => {
+    if (archive) return null;
+    if (shell && shell.terminal) return () => shell.terminal(null, 'continue');
+    try { if (window.top !== window && typeof parent.lasContinue === 'function') return () => parent.lasContinue(); } catch {}
+    return null;
+  })();
+  if (keepOn && !$('.keep-on', cover)) {
+    const b = cover.appendChild(make('button', { type: 'button', className: 'keep-on' }));
+    b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15"/><path d="M7 10l3 2.5L7 15M12.5 15.5H17"/></svg>';
+    const label = b.appendChild(make('span', { textContent: es ? 'Seguir el proyecto' : 'Continue the project' }));
+    b.title = es ? 'Una terminal en su carpeta, retomando su última conversación con Claude' : 'A terminal in its folder, picking up its last Claude conversation';
+    b.addEventListener('click', () => {
+      label.textContent = es ? 'Abriendo la terminal…' : 'Opening the terminal…'; b.disabled = true;
+      Promise.resolve(keepOn()).finally(() => setTimeout(() => { label.textContent = es ? 'Seguir el proyecto' : 'Continue the project'; b.disabled = false; }, 1200));
+    });
+  }
   if (!archive && !$('.icon', cover)) cover.append(make('div', { className: 'icon', ariaHidden: 'true',   // no mark of its own: its initials
     textContent: (w => w.length > 1 ? w[0][0] + w[1][0] : w[0].slice(0, 2))(head.textContent.trim().split(/[\s_-]+/).filter(Boolean)) }));
   const fit = () => {

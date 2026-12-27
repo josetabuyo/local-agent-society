@@ -140,7 +140,9 @@
   };
   // The page as a desktop widget (`shell`: widget-electron/surface-preload.js): transparency, the door, carrying and
   // sizing the window, and the wheel and the speaker in the dock, where a browser tab has the language.
-  const lasSurface = ({ es, shell, cover, layout, dock, carry, muteLabel, recolor }) => {
+  // `termFor`: the agent whose folder the dock's terminal opens, when the window shows one that is not its own (the LAS
+  // page zoomed on an agent); null = the window's own folder.
+  const lasSurface = ({ es, shell, cover, layout, dock, carry, muteLabel, recolor, termFor = () => null }) => {
     const root = document.documentElement;
     root.dataset.shell = '';
     // See-through only at the sizes in between: tiny it must be found at a glance, and from half the screen on it is
@@ -203,7 +205,10 @@
       const more = () => document.dispatchEvent(new CustomEvent('las:run'));
       term.addEventListener('pointerdown', e => { if (e.button) return; long = false; held = setTimeout(() => { long = true; more(); }, 550); });
       for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) term.addEventListener(ev, () => clearTimeout(held));
-      term.addEventListener('click', () => { if (long) return; term.classList.add('went'); setTimeout(() => term.classList.remove('went'), 900); shell.terminal(); });
+      const termTitle = () => { const who = termFor(); term.title = who ? (es ? `Una terminal nueva en la carpeta de ${who} · mantené apretado: más formas` : `A new terminal in ${who}'s folder · hold: more ways`)
+        : (es ? 'Una terminal nueva en su carpeta · mantené apretado: más formas' : 'A new terminal in its folder · hold: more ways'); term.setAttribute('aria-label', term.title); };
+      term.addEventListener('pointerenter', termTitle); term.addEventListener('focus', termTitle);
+      term.addEventListener('click', () => { if (long) return; term.classList.add('went'); setTimeout(() => term.classList.remove('went'), 900); shell.terminal(termFor() || undefined); });
       term.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); more(); });
     }
   };
