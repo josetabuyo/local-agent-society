@@ -35,3 +35,14 @@ def _no_pinned_session_agent(monkeypatch):
     # `las claude` pins LAS_SESSION_AGENT_DIR into os.environ (tested launches do too), and a real session running
     # the suite carries it: either would make every cwd-based lookup answer the pinned agent.
     monkeypatch.delenv("LAS_SESSION_AGENT_DIR", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _turn_hook_never_speaks_on_the_real_machine():
+    """A hook test that forgets its fake `speak_post` used to queue "Reportando: Listo. Alpha." on the operator's real
+    backend: heard out loud, and a stray "Alpha" window opened (2026-12-27). Its default speaker goes nowhere."""
+    from cli import turn_hook
+    with pytest.MonkeyPatch.context() as mp:
+        real = turn_hook.speak_report
+        mp.setattr(turn_hook, "speak_report", lambda name, text, post=None: real(name, text, post) if post else False)
+        yield

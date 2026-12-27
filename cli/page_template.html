@@ -54,6 +54,7 @@ img, video, svg, canvas, iframe { display: block; max-width: 100%; }
   color: inherit; box-shadow: inset 0 0 0 2.5px currentColor; font: 800 17px/1 var(--display); letter-spacing: -.01em; }
 .cover .keep-on:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
 .cover .keep-on:disabled { opacity: .7; cursor: progress; }
+.cover .keep-on[hidden] { display: none; }
 .cover .keep-on svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; flex: none; }
 html:is([data-size=icon], [data-size=title], [data-size=notice]) .cover .keep-on { display: none; }
 .goals { list-style: none; margin: 6px 0 0; padding: 0; font: 500 18px/1.4 var(--display); }
@@ -318,6 +319,13 @@ html[data-shell] :is(.cover, .card > header) { cursor: default; -webkit-user-sel
       label.textContent = es ? 'Abriendo la terminal…' : 'Opening the terminal…'; b.disabled = true;
       Promise.resolve(keepOn()).finally(() => setTimeout(() => { label.textContent = es ? 'Seguir el proyecto' : 'Continue the project'; b.disabled = false; }, 1200));
     });
+    // Already in a terminal (a session of this agent is connected): nothing to continue, so it steps aside.
+    const who = $('meta[name=las-agent]')?.content;
+    const check = async () => {
+      if (document.hidden || !who) return;
+      try { const r = await fetch(`/agents/${encodeURIComponent(who)}/sessions`, { cache: 'no-store' }); if (r.ok) b.hidden = ((await r.json()).sessions || []).length > 0; } catch {}
+    };
+    check(); setInterval(check, 8000); document.addEventListener('visibilitychange', check);
   }
   if (!archive && !$('.icon', cover)) cover.append(make('div', { className: 'icon', ariaHidden: 'true',   // no mark of its own: its initials
     textContent: (w => w.length > 1 ? w[0][0] + w[1][0] : w[0].slice(0, 2))(head.textContent.trim().split(/[\s_-]+/).filter(Boolean)) }));
