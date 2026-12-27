@@ -409,7 +409,14 @@ function createSurfaces({ electron, surfaces, store, spaces, log, preloadPath, r
     if (patch && typeof patch.bubbles === 'boolean') bubblesAll.set(patch.bubbles);   // every agent's bubbles, from any panel
   });
 
-  ipcMain.handle('surface:terminal', (event) => { const win = ofSender(event); return win ? openTerminal(win.agentName) : { ok: false }; });
+  // An agent's window opens its own folder; the LAS window opens the folder of the agent it is showing (its zoom),
+  // or the home folder when it names none.
+  ipcMain.handle('surface:terminal', (event, name, how) => {
+    const win = ofSender(event);
+    if (!win) return { ok: false };
+    const who = win.agentName === HOME && typeof name === 'string' && name && name !== HOME ? name : win.agentName;
+    return openTerminal(who, how === 'continue' ? 'continue' : null);
+  });
   ipcMain.on('surface:phones', (event) => { const win = ofSender(event); if (win && win.agentName === HOME) openPhones(); });
   ipcMain.on('surface:close', (event) => { const win = ofSender(event); if (win) quit(win.agentName); });
   ipcMain.handle('surface:remove', async (event, name) => {

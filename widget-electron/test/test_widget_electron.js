@@ -302,21 +302,24 @@ test('agent:open resolves the folder from the backend registry (never a typed cw
 test('openTerminalAtPath opens a NEW WINDOW: Ghostty (preferred, via its scripting dictionary with an initial working directory), iTerm2 next, Terminal.app last', () => {
   const src = readSrc('main.js');
   assert.match(src, /TERMINAL_APP_CANDIDATES = \['Ghostty', 'iTerm', 'Terminal'\]/, 'Ghostty is this machine\'s default terminal; the rest are fallbacks in order');
-  assert.match(src, /new window with configuration \{initial working directory:dir\}/, 'Ghostty must get a NEW WINDOW at the directory — `open -a Ghostty <dir>` only adds a tab to the frontmost window');
-  const body = extractFunctionBody(src, 'function openTerminalAtPath(cwd, color) {');
+  assert.match(src, /new window with configuration cfg/, 'a NEW WINDOW');
+  assert.match(src, /set cfg to \{initial working directory:dir\}/, 'Ghostty must get a NEW WINDOW at the directory — `open -a Ghostty <dir>` only adds a tab to the frontmost window');
+  const body = extractFunctionBody(src, 'function openTerminalAtPath(cwd, color, opts) {');
   assert.match(body, /resolveTerminalApp\(\)/);
   assert.match(body, /GHOSTTY_NEW_WINDOW_SCRIPT/);
   assert.match(body, /ITERM_NEW_WINDOW_SCRIPT/);
-  assert.match(body, /runOsascript\(script,\s*\[dir\]\)/, 'the directory is passed as an argv item, never interpolated into the script text');
+  assert.match(body, /runOsascript\(script,\s*input \? \[dir, input\] : \[dir\]\)/, 'the directory is passed as an argv item, never interpolated into the script text');
   assert.match(body, /spawn\('open',\s*\['-a',\s*appName,\s*dir\]/, 'Terminal.app / custom apps open via `open -a <App> <dir>`');
   assert.doesNotMatch(src, /'-a',\s*'Ghostty'/, 'never `open -a Ghostty` (tab, not window)');
 });
 
 test('on Windows the terminal is PowerShell in the folder, painted in the console color nearest the agent\'s', () => {
   const src = readSrc('main.js');
-  const body = extractFunctionBody(src, 'function openTerminalAtPath(cwd, color) {');
+  const body = extractFunctionBody(src, 'function openTerminalAtPath(cwd, color, opts) {');
   assert.match(body, /spawn\('powershell\.exe', \['-NoExit'/);
   assert.match(body, /Set-Location -LiteralPath '\$\{dir\.replace\(\/'\/g, "''"\)\}'/, 'the folder is a literal, its quotes doubled');
+  assert.match(body, /const then = input \? `; \$\{input\}` : ''/, 'continuing the project runs Claude after the folder is set');
+  assert.match(src, /powershell: 'las claude --continue; if \(\$LASTEXITCODE\) \{ las claude \}'/, 'no last conversation yet: a new one');
   const colors = new Function(`${src.slice(src.indexOf('const CONSOLE_COLORS'), src.indexOf('/** Open a NEW terminal'))}; return consoleColorOf;`)();
   assert.deepEqual(colors('#0400ff'), { bg: 'DarkBlue', fg: 'White' });
   assert.deepEqual(colors('#8fe3c9'), { bg: 'Cyan', fg: 'Black' });
@@ -1309,4 +1312,13 @@ test('one app per machine: no per-agent userData, so a launch from an agent fold
   const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
   assert.doesNotMatch(main, /setPath\(\s*'userData'/);
   assert.match(main, /named = argv\.find\(\(a\) => a\.startsWith\('--agent='\)\)/, 'a second launch for an agent opens its page in the one app');
+});
+
+test('the LAS window opens the terminal of the agent it shows, and "continue" picks up its last Claude conversation', () => {
+  const surfaces = readSrc('surfaces.js');
+  assert.match(surfaces, /win\.agentName === HOME && typeof name === 'string' && name && name !== HOME \? name : win\.agentName/, 'only the LAS window may name another agent');
+  assert.match(surfaces, /openTerminal\(who, how === 'continue' \? 'continue' : null\)/);
+  const main = readSrc('main.js');
+  assert.match(main, /posix: 'las claude --continue \|\| las claude'/);
+  assert.match(main, /initial input:\(item 2 of argv\) & linefeed/, 'Ghostty types the command into the new window');
 });

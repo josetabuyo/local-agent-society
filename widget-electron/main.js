@@ -530,12 +530,15 @@ const surfaceWindows = createSurfaces({
   bubblesAll: { get: () => getBubblesAll(), set: (on) => setBubblesAll(on) },
   openPhones: () => openPairingWindow(),
   // the dock's terminal button: a new terminal in the agent's folder (LAS: the home folder)
-  openTerminal: async (name) => {
+  // `how: 'continue'` also starts Claude on the folder's last conversation (the LAS page's "continue the project").
+  openTerminal: async (name, how = null) => {
     const dir = name === HOME ? os.homedir() : await resolveAgentPath(name);
     if (!dir) return { ok: false, error: `no registered path for agent ${name}` };
-    const app = openTerminalAtPath(dir, name === HOME ? '#1f2050' : getPrefs(name)?.color);
-    log.info('open', `terminal (${app}) at ${dir} for ${name}`);
-    return { ok: true, app };
+    const cont = how === 'continue' && name !== HOME;
+    const input = cont ? CONTINUE_INPUT[process.platform === 'win32' ? 'powershell' : 'posix'] : null;
+    const app = openTerminalAtPath(dir, name === HOME ? '#1f2050' : getPrefs(name)?.color, { input });
+    log.info('open', `terminal (${app}) at ${dir} for ${name}${cont ? ' — continuing its last Claude conversation' : ''}`);
+    return { ok: true, app, continued: cont };
   },
   removeAgent: (name) => deleteAgent(name),
   isGrown: (win) => occlusionExpandedWindows.has(win),
@@ -928,7 +931,9 @@ const GHOSTTY_NEW_WINDOW_SCRIPT =
   'on run argv\n' +
   '  set dir to item 1 of argv\n' +
   '  tell application "Ghostty"\n' +
-  '    new window with configuration {initial working directory:dir}\n' +
+  '    set cfg to {initial working directory:dir}\n' +
+  '    if (count of argv) > 1 then set cfg to {initial working directory:dir, initial input:(item 2 of argv) & linefeed}\n' +
+  '    new window with configuration cfg\n' +
   '    activate\n' +
   '  end tell\n' +
   'end run\n';
@@ -939,6 +944,7 @@ const ITERM_NEW_WINDOW_SCRIPT =
   '  tell application "iTerm2"\n' +
   '    create window with default profile\n' +
   '    tell current session of current window to write text "cd " & quoted form of dir\n' +
+  '    if (count of argv) > 1 then tell current session of current window to write text (item 2 of argv)\n' +
   '    activate\n' +
   '  end tell\n' +
   'end run\n';
@@ -968,15 +974,23 @@ function consoleColorOf(hex) {
   return { bg: best, fg: light ? 'Black' : 'White' };
 }
 
+// What "continue the project" types into the new terminal: the folder's last Claude conversation, or a new one when
+// there is none yet (`claude --continue` fails then). Per shell, since the fallback is written differently.
+const CONTINUE_INPUT = {
+  posix: 'las claude --continue || las claude',
+  powershell: 'las claude --continue; if ($LASTEXITCODE) { las claude }',
+};
+
 /** Open a NEW terminal window whose shell starts in `cwd` (on Windows painted in `color`). Returns the name
  * of the terminal app it used. */
-function openTerminalAtPath(cwd, color) {
+function openTerminalAtPath(cwd, color, opts) {
+  const input = (opts && opts.input) || null;   // typed into the new terminal once it is in the folder
   const dir = cwd || os.homedir();
   if (process.platform === 'darwin') {
     const appName = resolveTerminalApp();
     const script = appName === 'Ghostty' ? GHOSTTY_NEW_WINDOW_SCRIPT : appName === 'iTerm' ? ITERM_NEW_WINDOW_SCRIPT : null;
     if (script) {
-      runOsascript(script, [dir]);
+      runOsascript(script, input ? [dir, input] : [dir]);
     } else {
       // Terminal.app (and any other app named via LAS_TERMINAL_APP) opens a
       // new window at a directory handed to it this way.
@@ -989,7 +1003,8 @@ function openTerminalAtPath(cwd, color) {
     // colors get (a console can't take any RGB background). The folder is a literal, its quotes doubled.
     const ink = consoleColorOf(color);
     const paint = ink ? `$h=$Host.UI.RawUI; $h.BackgroundColor='${ink.bg}'; $h.ForegroundColor='${ink.fg}'; Clear-Host; ` : '';
-    spawn('powershell.exe', ['-NoExit', '-NoLogo', '-Command', `${paint}Set-Location -LiteralPath '${dir.replace(/'/g, "''")}'`],
+    const then = input ? `; ${input}` : '';
+    spawn('powershell.exe', ['-NoExit', '-NoLogo', '-Command', `${paint}Set-Location -LiteralPath '${dir.replace(/'/g, "''")}'${then}`],
       { detached: true, stdio: 'ignore', windowsHide: false }).unref();
     return 'powershell';
   }

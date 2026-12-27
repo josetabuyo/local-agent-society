@@ -203,6 +203,16 @@ html[data-size=icon] .mast .icon { font-size: 31vw; }
 .nopage p:first-child { font: 800 clamp(28px, 3.4vw, 46px)/1.05 var(--display); letter-spacing: -.025em; color: var(--accent); }
 .nopage p + p { max-width: 52ch; color: var(--ink-2); }
 .nopage code { font: .9em ui-monospace, Menlo, Consolas, monospace; background: var(--tint); padding: .1em .35em; }
+.nopage .resume { display: grid; gap: 10px; justify-items: start; padding-top: 18px; margin-top: 6px; border-top: 2px solid var(--line); color: var(--ink); font: 600 17px/1.3 var(--display); max-width: none; }
+.nopage .cmd { display: inline-flex; align-items: center; gap: 14px; min-height: 48px; padding: 8px 10px 8px 16px; background: var(--paper); color: var(--ink); box-shadow: inset 0 0 0 2.5px var(--accent); max-width: 100%; }
+.nopage .cmd code { background: none; padding: 0; font: 600 clamp(16px, 2vw, 20px)/1.2 ui-monospace, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+.nopage .cmd span { font: 700 15px/1 var(--display); padding: 8px 10px; background: var(--accent); color: var(--paper); flex: none; }
+.hero .acts { display: flex; flex-wrap: wrap; gap: 10px; }
+.hero .act { display: inline-flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 20px 0 16px; background: var(--on-agent); color: var(--agent); font: 800 17px/1 var(--display); letter-spacing: -.01em; }
+.hero .act svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; flex: none; }
+.hero .act.ghost { background: none; color: inherit; box-shadow: inset 0 0 0 2.5px currentColor; padding: 0 20px; }
+.hero .act:disabled { opacity: .7; cursor: progress; }
+.hero .act:focus-visible, .nopage .cmd:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 
 /* the zoom itself: a plate in the agent's color that grows from the card into the header (or back) */
 .plate { position: fixed; left: 0; top: 0; z-index: 30; background: var(--agent); transform-origin: 0 0; pointer-events: none; }
@@ -329,7 +339,10 @@ html[data-size=icon] .talking { display: none; }
     terminals: n => n === 1 ? '1 terminal' : `${n} terminales`, speaking: 'hablando', untitled: 'sesión sin título',
     of: p => `en ${p}`, noPage: 'sin página', back: 'Volver', society: 'LAS', subs: 'Contiene', friends: 'Amigos', holds: 'contiene',
     page: 'Su página', noPageBig: 'Todavía no tiene página.',
-    noPageHow: 'Pedile que te explique algo en profundidad: lo arma en su página, una tarjeta por tema (las page).',
+    noPageHow: 'Pedile que te explique algo en profundidad: lo arma en su página, una tarjeta por tema.',
+    term: 'Seguir el proyecto', termGone: 'Abriendo la terminal…', makePage: 'Hacer su página', making: 'Haciendo…', makeFail: 'No se pudo hacer',
+    resumeShell: '«Seguir el proyecto» abre una terminal en su carpeta y retoma su última conversación con Claude (o empieza una). A mano es esto:', resumeBare: 'Para seguir donde quedó, abrí una terminal en su carpeta y escribí:',
+    copy: 'Copiar', copied: 'Copiado',
     hold: n => `Mantené apretado para hablarle a ${n}`, openAgent: n => `Abrir ${n}`, listening: n => `Escuchando para ${n}`,
     sending: n => `Enviando a ${n}…`, sent: n => `Audio enviado a ${n}. Lo escucha y te contesta.`, short: 'Muy corto: no se envió nada.',
     handsFree: n => `Manos libres para ${n}: tocá de nuevo para enviar.`, cancelled: 'Cancelado.', fail: 'No se pudo enviar: ',
@@ -351,7 +364,10 @@ html[data-size=icon] .talking { display: none; }
     terminals: n => n === 1 ? '1 terminal' : `${n} terminals`, speaking: 'speaking', untitled: 'untitled session',
     of: p => `in ${p}`, noPage: 'no page', back: 'Back', society: 'LAS', subs: 'Contains', friends: 'Friends', holds: 'holds',
     page: 'Its page', noPageBig: 'No page yet.',
-    noPageHow: 'Ask it to explain something in depth: it builds it on its page, one card per subject (las page).',
+    noPageHow: 'Ask it to explain something in depth: it builds it on its page, one card per subject.',
+    term: 'Continue the project', termGone: 'Opening the terminal…', makePage: 'Make its page', making: 'Making…', makeFail: 'Could not make it',
+    resumeShell: '“Continue the project” opens a terminal in its folder and picks up its last Claude conversation (or starts one). By hand it is:', resumeBare: 'To pick up where it left off, open a terminal in its folder and type:',
+    copy: 'Copy', copied: 'Copied',
     hold: n => `Hold to talk to ${n}`, openAgent: n => `Open ${n}`, listening: n => `Listening for ${n}`,
     sending: n => `Sending to ${n}…`, sent: n => `Audio sent to ${n}. It listens and answers.`, short: 'Too short: nothing sent.',
     handsFree: n => `Hands-free for ${n}: tap again to send.`, cancelled: 'Cancelled.', fail: 'Could not send: ',
@@ -694,7 +710,8 @@ html[data-size=icon] .talking { display: none; }
         make('div', { className: 'side' },
           a.short_description ? make('p', { className: 'deck', textContent: a.short_description }) : null,
           isWorking(a) ? taskList(a) : null,
-          make('p', { className: 'state' + (isWorking(a) || a.speaking ? ' live' : ''), textContent: a.speaking ? T.speaking : isWorking(a) ? T.terminals(a.sessions.length) + (a.last_active ? ' · ' + ago(a.last_active) : '') : T.idle })));
+          make('p', { className: 'state' + (isWorking(a) || a.speaking ? ' live' : ''), textContent: a.speaking ? T.speaking : isWorking(a) ? T.terminals(a.sessions.length) + (a.last_active ? ' · ' + ago(a.last_active) : '') : T.idle }),
+          heroActs(a)));
       zoom.style.setProperty('--agent', a.color);
       zoom.classList.add('ink');
     }
@@ -732,9 +749,45 @@ html[data-size=icon] .talking { display: none; }
       if (f.dataset.src !== src) { f.dataset.src = src; f.src = src; }
     } else {
       h2.dataset.src = ''; h2.replaceChildren(T.page);
-      if (!$('.nopage', slot)) slot.replaceChildren(make('div', { className: 'nopage' }, make('p', { textContent: T.noPageBig }), make('p', { textContent: T.noPageHow })));
+      if (!$('.nopage', slot)) slot.replaceChildren(make('div', { className: 'nopage' }, make('p', { textContent: T.noPageBig }), make('p', { textContent: T.noPageHow }),
+        make('p', { className: 'resume' }, make('span', { textContent: canTerm() ? T.resumeShell : T.resumeBare }), copyCmd('las claude --continue'))));
     }
     return true;
+  };
+  // What the person can do from here: a terminal in the agent's folder (the desktop app opens it; a browser can't), and
+  // its page when it has none yet (POST /agents/<name>/page makes it, like `las page` in its folder).
+  const canTerm = () => !!(shell && shell.terminal && !device);
+  const heroActs = a => {
+    const row = make('div', { className: 'acts' });
+    if (canTerm()) {
+      const b = row.appendChild(make('button', { type: 'button', className: 'act' }));
+      b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15"/><path d="M7 10l3 2.5L7 15M12.5 15.5H17"/></svg>';
+      b.append(make('span', { textContent: T.term }));
+      b.addEventListener('click', async () => {
+        const label = $('span', b); label.textContent = T.termGone; b.disabled = true;
+        try { await shell.terminal(a.name, 'continue'); } finally { setTimeout(() => { label.textContent = T.term; b.disabled = false; }, 1200); }
+      });
+    }
+    if (!a.has_page && !device) {
+      const b = row.appendChild(make('button', { type: 'button', className: 'act ghost' }, make('span', { textContent: T.makePage })));
+      b.addEventListener('click', async () => {
+        const label = $('span', b); label.textContent = T.making; b.disabled = true;
+        try {
+          const r = await fetch(`${base}/agents/${encodeURIComponent(a.name)}/page`, { method: 'POST' });
+          if (!r.ok) throw new Error(r.status);
+          etag = ''; await load();
+        } catch { label.textContent = T.makeFail; setTimeout(() => { label.textContent = T.makePage; b.disabled = false; }, 2000); }
+      });
+    }
+    return row.childElementCount ? row : null;
+  };
+  const copyCmd = text => {
+    const b = make('button', { type: 'button', className: 'cmd', title: T.copy }, make('code', { textContent: text }), make('span', { textContent: T.copy }));
+    b.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(text); } catch { const t = document.body.appendChild(make('textarea', { value: text })); t.select(); document.execCommand('copy'); t.remove(); }
+      $('span', b).textContent = T.copied; setTimeout(() => { $('span', b).textContent = T.copy; }, 1500);
+    });
+    return b;
   };
   // The page inside has its own mic; here the header's mic is the one, so the frame's steps aside.
   function quietFrame() { try { const d = this.contentDocument; d?.head.append(Object.assign(d.createElement('style'), { textContent: '.talk{display:none!important}' })); } catch {} }
