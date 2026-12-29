@@ -29,11 +29,11 @@
     const bar = dock.insertBefore(lasMake('div', { className: 'bar' }), dock.firstChild);
     const knob = (cls, label, d, act) => { const b = bar.appendChild(lasMake('button', { type: 'button', className: cls, title: label, innerHTML: svg(d), onclick: act })); b.setAttribute('aria-label', label); return b; };
     let go = null;
-    const house = knob('up', '', '<path d="M3.5 11.5L12 4l8.5 7.5"/><path d="M6 10v10h12V10"/><path d="M10 20v-5h4v5"/>', () => { if (typeof go === 'function') go(); else if (go) location.href = go; });
-    // The conversation, always, right after the house (or first): everyone in this page's scope talking, in time
+    // The conversation, always first, over the wheel and the voice, whether there is a house beside it or not: everyone in this page's scope talking, in time
     // (cli/panel.js opens it on this event: the bar knows nothing of the panel)
     knob('talk', es ? 'La conversación: todos los de acá, en el tiempo' : 'The conversation: everyone here, in time',
       '<path d="M4 5h11v8H9l-4 3v-3H4z"/><path d="M15 9h5v8h-1v3l-4-3h-5v-1"/>', () => document.dispatchEvent(new CustomEvent('las:talk')));
+    const house = knob('up', '', '<path d="M3.5 11.5L12 4l8.5 7.5"/><path d="M6 10v10h12V10"/><path d="M10 20v-5h4v5"/>', () => { if (typeof go === 'function') go(); else if (go) location.href = go; });
     bar.appendChild(lasMake('span', { className: 'drag', title: shell ? (es ? 'Arrastrá para mover · contra un borde: media pantalla; contra una esquina: un cuarto' : 'Drag to move · against an edge: half the screen; into a corner: a quarter') : '' }));
     if (shell) {
       // Size: a tap goes to the next size (like a double-click); held and dragged it is a dial, from the icon to the whole

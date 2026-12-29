@@ -79,6 +79,7 @@ html[data-door] .cover .door { display: block; padding: 0 8vw; text-align: cente
 .dock > .bar[hidden], .dock > .bar > [hidden] { display: none; }
 .dock:has(> .bar:not([hidden])) { padding-top: 36px; height: 116px; }
 .dock > .bar > button { all: unset; box-sizing: border-box; display: grid; place-items: center; width: 36px; cursor: pointer; }
+.dock > .bar > .talk { width: 42px; }   /* as wide as the column under it: language and wheel */
 .dock > .bar > .drag { flex: 1; min-width: 12px; }
 html[data-shell] .dock, html[data-shell] .dock > .bar > .drag { cursor: grab; touch-action: none; } html[data-shell] .dock:active { cursor: grabbing; }
 html[data-shell] .dock :is(button, a) { cursor: pointer; }
@@ -140,13 +141,17 @@ html:is([data-size=title], [data-size=notice], [data-size=glance]) .dock .term {
 html:is([data-size=title], [data-size=notice], [data-size=glance]) .dock .term svg { width: 14px; height: 14px; stroke-width: 2.4; }
 html[data-size=icon] .dock .term, html[data-door] .dock .term { display: none; }
 
-/* ── as a window (the dock's row shown), every size but the icon and the title: one box in three equal columns — the
-   wheel and the voice on the left, the mic centred, the terminal (under the ✕) and the keyboard on the right. What
+/* ── as a window (the dock's row shown), every size but the icon and the title: one box on a grid of equal square cells
+   (--side), four across and three down, never drawn. Top row: the conversation, the house (or nothing), the size, the ✕.
+   Under it: the wheel and the voice on the left, the mic in the four middle cells, the terminal and the keyboard on the right. What
    the circle leaves empty is plain box: it carries the window too. No lines anywhere. ── */
 html[data-shell]:not([data-size=icon], [data-size=title], [data-door]) .dock:has(> .bar:not([hidden])) {
-  --side: 40px; --mic: 60px; box-sizing: border-box; width: calc(2 * var(--side) + var(--mic) + 36px); height: auto; padding: 40px 6px 8px;
-  display: grid; grid-template: 34px 34px / var(--side) 1fr var(--side); align-items: center; column-gap: 6px; row-gap: 4px; }
-html[data-shell]:is([data-size=notice], [data-size=glance]) .dock:has(> .bar:not([hidden])) { --side: 30px; --mic: 48px; padding: 30px 4px 6px; grid-template-rows: 28px 28px; row-gap: 2px; column-gap: 4px; }
+  --side: 38px; --mic: 60px; --pad: 6px; box-sizing: border-box; width: calc(4 * var(--side) + 2 * var(--pad)); height: auto; padding: calc(var(--side) + var(--pad)) var(--pad) var(--pad);
+  display: grid; grid-template: var(--side) var(--side) / var(--side) 1fr var(--side); align-items: center; gap: 0; }
+html[data-shell]:is([data-size=notice], [data-size=glance]) .dock:has(> .bar:not([hidden])) { --side: 30px; --mic: 48px; --pad: 4px; }
+html[data-shell]:not([data-size=icon], [data-size=title], [data-door]) .dock:has(> .bar:not([hidden])) > .bar { top: var(--pad); left: var(--pad); right: var(--pad); height: var(--side); }
+html[data-shell]:not([data-size=icon], [data-size=title], [data-door]) .dock:has(> .bar:not([hidden])) > .bar > button { width: var(--side); }
+html[data-shell]:not([data-size=icon], [data-size=title], [data-door]) .dock:has(> .bar:not([hidden])) > .bar > .drag { min-width: 0; }
 html[data-shell]:not([data-size=icon], [data-size=title], [data-door]) .dock:has(> .bar:not([hidden])) .set { grid-area: 1 / 1 / 3 / 2; display: grid; grid-template-rows: 1fr 1fr; height: 100%; border: 0; }
 html[data-shell]:not([data-size=icon], [data-size=title], [data-door]) .dock:has(> .bar:not([hidden])) .mic { grid-area: 1 / 2 / 3 / 3; place-self: center; margin: 0; width: var(--mic); height: var(--mic); }
 html[data-shell]:not([data-size=icon], [data-size=title], [data-door]) .dock:has(> .bar:not([hidden])) :is(.term, .keys) {
