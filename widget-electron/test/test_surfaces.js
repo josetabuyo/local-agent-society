@@ -157,10 +157,15 @@ test('restoreAll: pages left open come back; an active agent with no page yet op
   assert.equal(f.data.surfaces.Plain.open, true);
 });
 
-test('restoreAll: the LAS page left open does not come back on its own', () => {
-  const f = fakeSurfaces({ store: { surfaces: { '~las': { open: true }, Open: { open: true } } } });
+test('restoreAll: the LAS page is one more: left open it comes back, closed it stays closed', () => {
+  const at = { x: 307, y: 218, width: 405, height: 378 };
+  const f = fakeSurfaces({ store: { surfaces: { '~las': { open: true, bounds: at }, Open: { open: true } } } });
   f.api.restoreAll({ Open: {} });
-  assert.deepEqual([...f.surfaces.keys()], ['Open']);
+  assert.deepEqual([...f.surfaces.keys()].sort(), ['Open', '~las']);
+  assert.deepEqual(f.surfaces.get('~las').getBounds(), at);
+  const closed = fakeSurfaces({ store: { surfaces: { '~las': { open: false } } } });
+  closed.api.restoreAll({});
+  assert.equal(closed.surfaces.size, 0);
 });
 
 test('restoreAll: an inactive agent left open is not restored', () => {

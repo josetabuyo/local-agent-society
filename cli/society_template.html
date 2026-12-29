@@ -254,7 +254,7 @@ svg.talkwire { filter: drop-shadow(0 0 1.5px #fff) drop-shadow(0 0 1px #000); }
 /* ── the LAS page as a widget and at the small sizes (surface.css has what it shares with an agent's page) ── */
 html[data-shell]:not([data-door]) #society { background: color-mix(in srgb, var(--agent) var(--solid), transparent); }
 /* an agent opened here is as see-through as the window it opened in */
-html[data-shell].zoomed #society { visibility: hidden; }
+html[data-shell]:not([data-door]).zoomed #society { visibility: hidden; }   /* the door is LAS's sign, with an agent open inside or not */
 html[data-shell] :is(.zoom, .frame) { background: none; }
 html[data-shell] .hero { background: color-mix(in srgb, var(--agent) var(--solid), transparent); }
 html[data-shell] .zoom .rest > section { margin: 0 calc(-1 * var(--gutter)); padding-left: var(--gutter); padding-right: var(--gutter); }

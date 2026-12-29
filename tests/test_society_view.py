@@ -389,6 +389,13 @@ def test_the_las_page_shares_the_widget_pieces_with_every_agent_page_and_is_told
         assert ws.receive_text() == "changed"
 
 
+def test_the_las_page_shows_its_sign_from_another_desktop_even_with_an_agent_open(app):
+    _main, client, _session = app
+    home = client.get("/").text
+    assert "html[data-shell]:not([data-door]).zoomed #society { visibility: hidden; }" in home
+    assert "html[data-shell].zoomed #society { visibility: hidden; }" not in home   # it left the sign blank
+
+
 def test_settings_and_keyboard_are_one_panel_shared_by_every_page(app):
     _main, client, _session = app
     root = Path(__file__).parent.parent / "cli"
