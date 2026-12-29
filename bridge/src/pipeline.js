@@ -10,7 +10,7 @@
  *
  * ctx = { envelope, agent, reply(text), publish(topic, obj), log }
  */
-import { KIND, isMicSelfTest, micSelfTestPong } from './envelope.js';
+import { KIND, SOURCE, isMicSelfTest, micSelfTestPong } from './envelope.js';
 
 export const CONTINUE = 'continue';
 export const HANDLED = 'handled';
@@ -143,6 +143,37 @@ export function httpInterceptor({ url, timeoutMs = 3000, fetchImpl = globalThis.
       } finally {
         clearTimeout(timer);
       }
+    },
+  };
+}
+
+/**
+ * Another agent's message arrives with the last thing THIS agent wrote to it (`envelope.you_wrote`), so the session
+ * can tell an answer the human is waiting for (it asked that agent on the human's behalf) from a plain notice: the
+ * end-of-turn hook says nothing on a turn an agent opened (las-agent skill, "Who hears you"). Fails open and fast.
+ */
+export const WROTE_MAX_AGE_MS = 24 * 3600 * 1000;
+export function lastWroteInterceptor({ agent, registryUrl = process.env.LAS_REGISTRY_URL || 'http://localhost:8700', fetchImpl = globalThis.fetch, timeoutMs = 800, maxChars = 160 } = {}) {
+  const bare = (n) => String(n || '').split('/')[0].toLowerCase();
+  return {
+    name: 'last-wrote',
+    async handle(ctx) {
+      const e = ctx.envelope;
+      if (e.source !== SOURCE.AGENT || ![KIND.MESSAGE, KIND.COMMAND].includes(e.kind) && !String(e.kind).startsWith('vortex-relay')) return CONTINUE;
+      if (bare(e.from) === bare(agent)) return CONTINUE;
+      try {
+        const url = `${registryUrl}/agents/${encodeURIComponent(agent)}/chat?after=${Math.floor(e.ts - WROTE_MAX_AGE_MS)}&limit=500`;
+        const res = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) });
+        if (!res.ok) return CONTINUE;
+        const { messages = [] } = await res.json();
+        const mine = messages.filter((m) => bare(m.from) === bare(agent) && bare(m.to) === bare(e.from) && m.ts <= e.ts).pop();
+        if (!mine) return CONTINUE;
+        const text = String(mine.text || '').replace(/\s+/g, ' ').replace(/["<>]/g, "'").trim();
+        const d = new Date(mine.ts);
+        const at = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+        ctx.envelope = { ...e, you_wrote: `${at} ${text.length > maxChars ? `${text.slice(0, maxChars)}…` : text}` };
+      } catch { /* the message matters, the hint doesn't */ }
+      return CONTINUE;
     },
   };
 }

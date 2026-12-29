@@ -1,3 +1,5 @@
+import time
+
 import click
 from cli import api
 
@@ -8,9 +10,22 @@ def queue():
 
 
 @queue.command("ls")
-def queue_ls():
-    """Show pending items in the TTS queue."""
+@click.option("--minutes", type=int, default=15, show_default=True, help="How far back to show what was already said.")
+def queue_ls(minutes):
+    """What every agent said in the last minutes, then what is waiting: read it before adding to it."""
     data = api.get("/queue")
+    try:
+        after = int((time.time() - minutes * 60) * 1000)
+        talk = api.get(f"/conversation?after={after}&limit=1000").get("messages", [])
+    except (Exception, SystemExit):
+        talk = []   # an older backend: what is waiting is all it can tell
+    said = [m for m in talk if m.get("kind") == "speak"][-15:]
+    if said:
+        click.echo(f"Said in the last {minutes} min:")
+        for m in said:
+            text = " ".join(str(m.get("text", "")).split())
+            click.echo(f"  {time.strftime('%H:%M', time.localtime(m['ts'] / 1000))} [{m.get('agent', '?')}] {text[:140]}{'…' if len(text) > 140 else ''}")
+        click.echo("Waiting:")
     if not data:
         click.echo("Queue is empty.")
         return

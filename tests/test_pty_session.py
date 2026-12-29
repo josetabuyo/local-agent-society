@@ -42,6 +42,8 @@ def test_human_keystrokes_are_forwarded_and_injection_names_the_mic():
 def test_format_injection_tags_agent_and_mic():
     assert pty_session.format_injection({"from": "Pulpo", "source": "agent", "text": "hi"}) == "[LAS message from Pulpo] hi"
     assert pty_session.format_injection({"from": "Me", "source": "human", "text": "hi"}) == "[LAS message from mic] hi"
+    assert pty_session.format_injection({"from": "Pulpo", "source": "agent", "text": "done", "you_wrote": "15:02 build it"}) \
+        == "[LAS message from Pulpo] done [you last wrote to Pulpo: 15:02 build it]"
 
 
 def test_draft_tracker_sees_a_half_typed_line_and_its_submit():

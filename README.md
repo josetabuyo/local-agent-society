@@ -158,7 +158,7 @@ las ports audit                         # cross-check registry against `lsof` â€
 ### TTS Queue
 ```
 las speak "Hello"                       # enqueue TTS (the agent in .las-agent.json speaks it, in its own voice)
-las queue ls                            # show pending items
+las queue ls                            # what every agent said lately, then what is waiting
 las queue clear                         # clear all pending messages
 ```
 

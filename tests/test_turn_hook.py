@@ -315,3 +315,56 @@ def test_a_turn_las_itself_started_never_asks_for_the_page(tmp_path):
     human = '<channel source="las" kind="message" sender="LasDev" origin="human" msg_id="2" ts="2" agent="Alpha">dale</channel>'
     p = {"cwd": str(d), "transcript_path": str(transcript(tmp_path, human)), "last_assistant_message": "Listo."}
     assert th.claude_stop(p, fetch=chat("message"))["reason"].startswith(th.LIVE_MARK), "the human's words still do"
+
+
+FROM_BETA = '<channel source="las" kind="message" sender="Beta" origin="agent" msg_id="1" ts="1" agent="Alpha">\nusing the GPU\n</channel>'
+FROM_HUMAN = '<channel source="las" kind="message" sender="Alpha" origin="human" msg_id="2" ts="2" agent="Alpha">\nand the tests?\n</channel>'
+
+
+def _joined(t, text):
+    t.write_text(t.read_text() + "\n" + json.dumps({"type": "attachment", "timestamp": "2026-11-27T10:05:07Z",
+                 "attachment": {"type": "queued_command", "prompt": text}}))
+    return t
+
+
+def _stop(tmp_path, d, t, **more):
+    spoken = []
+    got = th.claude_stop({"cwd": str(d), "transcript_path": str(t), "last_assistant_message": "All fine.", **more},
+                         fetch=chat("message"), speak_post=spoken.append)
+    return got, spoken
+
+
+def test_a_turn_another_agent_opened_is_not_told_to_the_human(tmp_path):
+    d = agent_dir(tmp_path)
+    for prompt in (FROM_BETA, "[LAS message from Beta] using the GPU", "[LAS message from Beta@win] done"):
+        assert _stop(tmp_path, d, transcript(tmp_path, prompt)) == (None, []), prompt
+        assert _stop(tmp_path, d, transcript(tmp_path, prompt), last_assistant_message="") == (None, []), "and nobody is nudged"
+    for prompt in (FROM_HUMAN, "[LAS message from mic] and the tests?", "what did Beta say?",
+                   FROM_BETA.replace('"agent" msg', '"external" msg'), f"what is this: {FROM_BETA}"):
+        assert _stop(tmp_path, d, transcript(tmp_path, prompt))[1], f"the human hears it: {prompt}"
+
+
+def test_one_word_from_the_human_makes_the_turn_theirs(tmp_path):
+    d = agent_dir(tmp_path)
+    assert _stop(tmp_path, d, _joined(transcript(tmp_path, FROM_BETA), FROM_HUMAN))[1]
+    assert _stop(tmp_path, d, _joined(transcript(tmp_path, FROM_BETA), "stop that"))[1]
+    assert _stop(tmp_path, d, _joined(transcript(tmp_path, "fix it"), FROM_BETA))[1]
+    assert not _stop(tmp_path, d, _joined(transcript(tmp_path, FROM_BETA), FROM_BETA))[1]
+    assert not _stop(tmp_path, d, _joined(transcript(tmp_path, FROM_BETA), "<task-notification>done</task-notification>"))[1]
+
+
+def test_an_agents_turn_still_keeps_the_live_page_silently(tmp_path):
+    d = agent_dir(tmp_path, live_page=True)
+    stale_page(d)
+    got, spoken = _stop(tmp_path, d, transcript(tmp_path, FROM_BETA))
+    assert got["reason"].startswith(th.LIVE_MARK) and spoken == []
+
+
+def test_codex_keeps_an_agents_turn_from_the_human_too(tmp_path, monkeypatch):
+    monkeypatch.setattr(th, "STATE_FILE", tmp_path / "s.json")
+    d = agent_dir(tmp_path)
+    for asked, heard in ((["[LAS message from Beta] hi"], 0), (["[LAS message from mic] hi"], 1), (["[LAS message from Beta] hi", "and me"], 1)):
+        spoken, sent = [], []
+        th.codex_notify({"type": "agent-turn-complete", "thread-id": "t", "cwd": str(d), "input-messages": asked, "last-assistant-message": "Done."},
+                        fetch=chat("message"), send=sent.append, post=lambda _u: None, speak_post=spoken.append)
+        assert (len(spoken), sent) == (heard, []), asked

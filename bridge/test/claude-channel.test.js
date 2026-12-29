@@ -75,6 +75,9 @@ test('deliver pushes one channel event per message with the envelope in meta (id
   assert.deepEqual(msg.meta, { kind: 'message', sender: 'Vortexia', origin: 'agent', msg_id: 'm1', ts: '1700000000000', agent: 'Robo' });
   for (const key of Object.keys(msg.meta)) assert.match(key, /^[A-Za-z0-9_]+$/);
   assert.equal(sink.delivered, 1);
+  await sink.deliver({ envelope: { ...env, id: 'm2', you_wrote: '15:02 free the port' }, agent: 'Robo' });
+  await settle();
+  assert.equal(events.find((e) => e.meta.msg_id === 'm2').meta.you_wrote, '15:02 free the port');
   await sink.stop();
 });
 

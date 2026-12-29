@@ -25,6 +25,11 @@ asks the agent that did the work:
   into the TUI that `las codex` runs. A turn whose prompt WAS that nudge is
   never nudged again.
 
+Who opened the turn decides who hears it (2026-12-29): the report is for the
+human, so a turn another agent opened, with no word from the human in it, is
+never spoken by the hook. The agent answers that agent, and speaks to the
+human itself (`las speak`) when it is worth it (skill, "Who hears you").
+
 Never on housekeeping turns (a channel probe, a title request, a cc copy, a
 background-task notice): those get no report by the skill's own rule. Outside
 an agent folder, or with the backend down, the hook does nothing — it must
@@ -139,6 +144,33 @@ def system_turn(text: str) -> bool:
     return 'origin="system"' in text or text.lstrip().startswith("[speech queue]")
 
 
+_CHANNEL = re.compile(r'<channel source="las"([^>]*)>')
+_TYPED = re.compile(r"\[LAS message from ([^\]]+)\]")
+
+
+def message_origin(text: str) -> str:
+    """Who said one message: "human", "agent" or "system" (LAS itself, housekeeping included). A channel event says it
+    in `origin`; one typed into a TUI by its name (cli/pty_session.py: the human is "mic"). Anything else — plain
+    typing, an origin not known here — counts as the human: better one report too many than a silence."""
+    if is_housekeeping(text) or system_turn(text):
+        return "system"
+    head = text.lstrip()
+    m = _CHANNEL.match(head)
+    if m:
+        origin = re.search(r'\borigin="([^"]*)"', m.group(1))
+        return "agent" if origin and origin.group(1) == "agent" else "human"
+    m = _TYPED.match(head)
+    if m:
+        return "human" if m.group(1) == "mic" else "agent"
+    return "human"
+
+
+def agents_turn(texts: list[str]) -> bool:
+    """A turn only other agents spoke in: the human said nothing, so nothing is reported to them."""
+    origins = {message_origin(t) for t in texts}
+    return "agent" in origins and "human" not in origins
+
+
 def page_is_live(cfg: dict, folder: Path | None) -> bool:
     """`live_page` for this agent (its own, else the machine's switch) — and it has a page to keep."""
     from cli import society
@@ -149,8 +181,8 @@ def live_nudge_text(name: str, cfg: dict, codex: bool = False) -> str:
     spanish = str(cfg.get("locale", "")).lower().startswith("es")
     verb = "Reportando" if spanish else "Reporting"
     del verb, codex   # one text for every runtime: the report was already spoken, from the work's own words
-    ending = ("then end with one short line. Your closing report was ALREADY spoken from your final message, so the "
-              "human never hears about this: say nothing about the page, the card, or whether anything changed")
+    ending = ("then end with one short line. What the human had to hear was ALREADY spoken, so they "
+              "never hear about this: say nothing about the page, the card, or whether anything changed")
     return (f"{LIVE_MARK} Your page is live (live_page): before this turn ends, make it say where things stand — "
             "with judgment, only what this turn changed. (1) The card `estado` is the state: "
             "`las page card estado \"Estado\"`, edit it, `las page done estado`. First what needs the human's attention, "
@@ -307,6 +339,28 @@ def turn_prompt(transcript: Path) -> tuple[int, str] | None:
     return last
 
 
+def joined_texts(transcript: Path, since_ms: int) -> list[str]:
+    """What arrived while the turn was running: Claude Code keeps it as `queued_command` attachments."""
+    out = []
+    try:
+        lines = transcript.read_text(errors="replace").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        if '"queued_command"' not in line:
+            continue
+        try:
+            e = json.loads(line)
+            a = e.get("attachment") or {}
+            ts = int(datetime.fromisoformat(str(e.get("timestamp")).replace("Z", "+00:00")).timestamp() * 1000)
+        except (ValueError, AttributeError):
+            continue
+        text = _text_of(a.get("prompt")) if a.get("type") == "queued_command" else None
+        if text and ts >= since_ms:
+            out.append(text)
+    return out
+
+
 def voice_turn() -> bool:
     """A turn of a voice session (cli/voice_session.py): its final message is
     spoken by LAS already — no nudge, and it is not the human typing here."""
@@ -337,15 +391,16 @@ def claude_stop(payload: dict, fetch=None, speak_post=None) -> dict | None:
         return None   # a continued turn: its words are never spoken — the page's, or the report it spoke itself
     spoke = spoke_since(name, ts, fetch)
     final = payload.get("last_assistant_message") or last_assistant_text(Path(payload.get("transcript_path") or ""), ts)
-    report = None if spoke is not False else report_text(name, cfg, final)
+    for_agent = agents_turn([text, *joined_texts(Path(payload.get("transcript_path") or ""), ts)])
+    report = None if spoke is not False or for_agent else report_text(name, cfg, final)
     folder = agent_folder(cwd, session=True)
-    if not system_turn(text) and page_is_live(cfg, folder) and not page_touched_since(folder, ts) and (spoke or report):
+    if not system_turn(text) and page_is_live(cfg, folder) and not page_touched_since(folder, ts) and (spoke or report or (for_agent and final)):
         # The report first, from the work's own words — the human hears what was done, never about the page —
         # then the page: the continued turn is silent.
         if report:
             speak_report(name, report, speak_post)
         return {"decision": "block", "reason": live_nudge_text(name, cfg)}
-    if spoke is not False:
+    if spoke is not False or for_agent:
         return None
     if report and speak_report(name, report, speak_post):
         return None
@@ -410,14 +465,16 @@ def codex_notify(payload: dict, fetch=None, send=None, now=time.time, post=None,
     if asked.strip() and "[LAS message from" not in asked:
         note_terminal_input(name, post)  # typed in the TUI: voice back on the Mac
     spoke = spoke_since(name, since, fetch)
-    report = None if spoke is not False else report_text(name, cfg, str(payload.get("last-assistant-message") or ""))
+    final = str(payload.get("last-assistant-message") or "")
+    for_agent = agents_turn([str(m) for m in payload.get("input-messages") or []])
+    report = None if spoke is not False or for_agent else report_text(name, cfg, final)
     folder = agent_folder(payload.get("cwd") or os.getcwd())
-    if not system_turn(asked) and page_is_live(cfg, folder) and not page_touched_since(folder, since) and (spoke or report):
+    if not system_turn(asked) and page_is_live(cfg, folder) and not page_touched_since(folder, since) and (spoke or report or (for_agent and final)):
         # the report first, from the work's own words; then the page, in a silent turn (housekeeping: never reported)
         if report:
             speak_report(name, report, speak_post)
         return _send_nudge({"message": live_nudge_text(name, cfg, codex=True), "to": name, "session": "codex", "source": "system", "from_agent": "LAS"}, send)
-    if spoke is not False:
+    if spoke is not False or for_agent:
         return False
     if report and speak_report(name, report, speak_post):
         return False

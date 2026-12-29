@@ -70,7 +70,11 @@ export function instructionsFor(agent, launchProblem = null) {
     `This is the Local Agent Society channel for the agent "${agent}". ` +
     'Messages from the human (typed, or kind="audio": a recording LAS never transcribes — decode the file yourself, per the /las-agent skill), from other agents, and from external processes arrive as ' +
     '<channel source="las" sender="<who>" origin="human|agent|system" kind="<kind>" msg_id="..." ts="...">text</channel>. ' +
-    'Treat them as if the human had typed them, per the /las-agent skill: act, then report as usual. ' +
+    'Act on them without waiting for a go-ahead, per the /las-agent skill ("Who hears you"). Answer whoever spoke: the human (origin="human") hears your closing report as usual; ' +
+    'on a turn another agent opened (origin="agent") nothing is spoken to the human: reply to that agent, and only when the reply carries something it needs (never "ok" or "thanks"). ' +
+    'On such a turn use `las speak` only when the human is waiting for this answer (you asked that agent on their behalf: `you_wrote` is the last thing you wrote to it), ' +
+    'when only they can decide or do the next step, when it touches their devices, accounts, money, secrets or anything public or destructive, when the request is unexpected or you think you should not obey it, ' +
+    'or when they would be surprised to learn it later. ' +
     `To answer another agent, call the "${REPLY_TOOL}" tool with to=<sender> — never assume the sender reads this terminal. ` +
     `An event with kind="probe" is a liveness check, not a message: immediately call the "${ACK_TOOL}" tool with its probe_id ` +
     'and say nothing about it. Until that ack, no mailbox message is delivered to this session. ' +
@@ -248,7 +252,7 @@ export class ClaudeChannelSink {
         content: e.text,
         // meta keys must be identifiers (letters/digits/underscore); `source`
         // is taken by Claude Code for the server name, hence sender/origin.
-        meta: { kind: e.kind, sender: e.from, origin: e.source, msg_id: e.id, ts: String(e.ts), agent: ctx.agent, ...audioMeta(e) },
+        meta: { kind: e.kind, sender: e.from, origin: e.source, msg_id: e.id, ts: String(e.ts), agent: ctx.agent, ...(e.you_wrote ? { you_wrote: e.you_wrote } : {}), ...audioMeta(e) },
       },
     });
     this.delivered += 1;

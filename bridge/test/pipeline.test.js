@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Pipeline, CONTINUE, HANDLED, dedupInterceptor, ignoreKindsInterceptor, audioCarrierInterceptor, senderPolicyInterceptor, micSelfTestInterceptor, httpInterceptor } from '../src/pipeline.js';
+import { Pipeline, CONTINUE, HANDLED, dedupInterceptor, ignoreKindsInterceptor, audioCarrierInterceptor, senderPolicyInterceptor, micSelfTestInterceptor, httpInterceptor, lastWroteInterceptor } from '../src/pipeline.js';
 import { normalize, MIC_SELFTEST_PING, KIND } from '../src/envelope.js';
 
 const ctxFor = (env, extra = {}) => ({ envelope: normalize(env), agent: 'Me', log: () => {}, reply: async () => {}, publish: async () => {}, ...extra });
@@ -84,4 +84,26 @@ test('a recording from another computer never reaches a session as its carrier: 
   const i = audioCarrierInterceptor();
   assert.equal(await i.handle({ envelope: { text: '🎙 Audio de X@y\n[las-audio] {"v":1,"data":"AAAA"}' } }), HANDLED);
   assert.equal(await i.handle({ envelope: { text: '🎙 Mensaje de audio para vos: /a.wav' } }), CONTINUE);
+});
+
+test('an agent\'s message arrives with the last thing this agent wrote to it; the human\'s and strangers\' untouched; fails open', async () => {
+  const ts = Date.now();
+  const messages = [
+    { from: 'Me', to: 'Beta@win', text: 'old', ts: ts - 9000 },
+    { from: 'Me', to: 'Beta@win', text: 'add the "reminder"\nfor Thursday', ts: ts - 5000 },
+    { from: 'Beta@win', to: 'Me', text: 'on it', ts: ts - 4000 },
+    { from: 'Me', to: 'Other', text: 'nope', ts: ts - 1000 },
+  ];
+  let asked = 0;
+  const i = lastWroteInterceptor({ agent: 'Me', registryUrl: 'http://x', fetchImpl: async () => (asked++, { ok: true, json: async () => ({ messages }) }) });
+  const from = async (env) => { const c = ctxFor({ text: 'done', ts, ...env }); assert.equal(await i.handle(c), CONTINUE); return c.envelope.you_wrote; };
+  assert.match(await from({ from: 'Beta@win', source: 'agent' }), /^\d\d:\d\d add the 'reminder' for Thursday$/);
+  assert.match(await from({ from: 'Beta', routedFrom: 'win', source: 'agent', kind: 'vortex-relay-delivery' }), /reminder/);
+  assert.equal(await from({ from: 'Stranger', source: 'agent' }), undefined);
+  const before = asked;
+  assert.equal(await from({ from: 'Me', source: 'human' }), undefined);
+  assert.equal(await from({ from: 'Beta@win', source: 'agent', kind: 'cc' }), undefined);
+  assert.equal(asked, before, 'nothing asked for those');
+  const down = lastWroteInterceptor({ agent: 'Me', fetchImpl: async () => { throw new Error('down'); } });
+  assert.equal(await down.handle(ctxFor({ from: 'Beta', text: 'x' })), CONTINUE);
 });

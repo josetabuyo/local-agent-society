@@ -212,3 +212,14 @@ def test_las_mute_and_unmute_flip_the_machine_wide_switch(monkeypatch):
     assert r.invoke(cli, ["unmute"]).exit_code == 0
     assert "muted" in r.invoke(cli, ["mute", "--status"]).output
     assert calls == [("post", "/mute-all"), ("delete", "/mute-all")]
+
+
+def test_queue_ls_shows_what_was_said_before_what_waits(monkeypatch):
+    import time
+    now = int(time.time() * 1000)
+    talk = {"messages": [{"kind": "speak", "agent": "Beta", "text": "The GPU is free.", "ts": now},
+                         {"kind": "message", "agent": "Beta", "text": "between agents", "ts": now}]}
+    monkeypatch.setattr(queue_mod.api, "get", lambda path: [{"name": "AgentA", "text": "hello"}] if path == "/queue" else talk)
+    out = CliRunner().invoke(queue_mod.queue, ["ls"]).output
+    assert out.index("[Beta] The GPU is free.") < out.index("Waiting:") < out.index("[AgentA] hello")
+    assert "between agents" not in out

@@ -22,7 +22,7 @@ import { parseArgs } from 'node:util';
 import { idleClaudeServer } from '../src/sinks/claude-channel.js';
 import {
   Bridge, MailboxSource, Pipeline, dedupInterceptor, ignoreKindsInterceptor, audioCarrierInterceptor, senderPolicyInterceptor,
-  micSelfTestInterceptor, httpInterceptor, ClaudeChannelSink, channelLaunchProblem, StdoutSink, ShellSink, ExecSink, makeAnswer, makeSpeaker,
+  lastWroteInterceptor, micSelfTestInterceptor, httpInterceptor, ClaudeChannelSink, channelLaunchProblem, StdoutSink, ShellSink, ExecSink, makeAnswer, makeSpeaker,
   KIND, resolveAgent, StatusFile, makeSender,
 } from '../src/index.js';
 import { SessionRegistry, DefaultWatcher, newSessionId, sessionInboxTopic, sessionMailboxClientId } from '../src/sessions.js';
@@ -85,6 +85,7 @@ const interceptors = [
   audioCarrierInterceptor(),
   senderPolicyInterceptor({ log }),
   micSelfTestInterceptor({ agent: agent.name }),
+  lastWroteInterceptor({ agent: agent.name }),
 ];
 if (opts['intercept-url']) interceptors.push(httpInterceptor({ url: opts['intercept-url'], log }));
 
