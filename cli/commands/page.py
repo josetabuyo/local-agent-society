@@ -574,7 +574,7 @@ PINS = Path("communication-files") / "pins.json"
 
 
 def set_pin(folder: Path, card_id: str, pinned: bool = True) -> list[str]:
-    """Pin (or unpin) a card: pinned cards lead the page, last pinned first. Same file the page's 📌 writes."""
+    """Pin (or unpin) a card: pinned cards lead the page, last pinned first (the file the page and the phone read)."""
     f = folder / PINS
     try:
         pins = [p for p in json.loads(f.read_text(encoding="utf-8")) if isinstance(p, str)]
@@ -590,7 +590,7 @@ def set_pin(folder: Path, card_id: str, pinned: bool = True) -> list[str]:
 @click.argument("card_id")
 @click.option("--off", is_flag=True, help="Unpin it: back to its own place.")
 def pin_cmd(card_id, off):
-    """Keep a card first on the page (the 📌 on its header), on every screen showing it."""
+    """Keep a card first on the page, on every screen showing it."""
     folder, _config = _agent()
     pins = set_pin(folder, card_id, not off)
     click.echo("pinned: " + (", ".join(pins) if pins else "(none)"))

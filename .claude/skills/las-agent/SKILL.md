@@ -150,7 +150,13 @@ Typed into a PTY runtime (Codex, a blocked-channel Claude) it is the same line a
 
 ### ➕ — expand this part of your page
 
-A message starting `➕ Ampliá esto en tu página` / `➕ Expand this on your page` came from the ＋ button beside a block, row, drawing, selection or whole card of your page; the text after it is that part, with the card it is in (`[Agent — Card title]`). Improve and expand exactly that part of the card, following las-design (cards.md, "Every piece answers the hand"): more at a glance, a drawing where one says it better. Then `las page done`, and a one-line closing report.
+A message starting `➕ Ampliá esto en tu página` / `➕ Expand this on your page` came from the ＋ button beside a block, row, drawing or selection of your page, or from a double click on a card's target (then it carries the card's title, its id and its lead, and the part is the whole card); the text after it is that part, with the card it is in (`[Agent — Card title]`). Improve and expand exactly that part of the card, following las-design (cards.md, "Every piece answers the hand"): more at a glance, a drawing where one says it better. Then `las page done`, and a one-line closing report.
+
+### 🎯 — the human points at one card
+
+A message starting `🎯 Te señalo esta tarjeta` / `🎯 I am pointing at this card` came from one click on the target in a card's header. It carries the card's title, its id (`tarjeta: ID` / `card: ID`) and its lead. It is a reference, not a request: **change nothing yet**. Answer with one short spoken question that names the card ("¿Qué querés con *Puertos libres*?" / "What do you want with *Free ports*?") and take what the human says next as being about that card. If they had just asked for something and were only missing which card, do it instead of asking.
+
+A card's header has only **copy** and the **target**. Everything else is asked of you in words, and you do it: share or send it (`las page share`, `las page send`), keep it first on your page (`las page pin`), archive it, tidy it, or ask another agent to make its own version in its color (`las agent send`).
 
 ### Mic self-test ping — reply "OK" immediately
 
@@ -412,7 +418,7 @@ nearest config upward wins); a session in a non-repo folder under the parent
 LAS's home page (`las.<machine>/`) shows a card per agent with your `short_description`. LAS switches between
 English and Spanish (EN | ES, `las lang`), so write the description in both: `"short_description_en"` and
 `"short_description_es"` in `.las-agent.json` (the plain `short_description` stays as the fallback). Any card of
-your page can also be pinned to that home page, above every agent: the **LAS** button in the card's corner, or
+your page can also be pinned to that home page, above every agent: the pin beside the card's copy and target, shown only when your page is seen inside the LAS page, or
 `POST /society/pins {"agent", "card", "pinned"}`.
 
 ### A terminal from the page
@@ -682,7 +688,7 @@ las page live [on|off|auto]   # a live page: it says where things stand after ev
 
 **The LAS page — one for everyone.** `https://las.<machine>/` (`las open` opens it; `las open <agent>` opens that agent's page, and the old `las society` / `las page` still work) is the same page on every Mac and in the phone app (`/device/society/`): a cover like an agent page's, in the app's navy, then every agent of the machine as a card in its color, with a mic. The app's name is never translated: it is **Local Agent Society (LAS)** in any language — never "la sociedad" in front of the human. **One language for LAS's own words: `las lang`** (`es`, `en`, or `auto`, the default). It sets the labels of the LAS page and the chrome of every agent page and card — buttons, hints, dates — and, on `es` / `en`, every agent's voice and language too (each moves to its voice for that language, and a live session is told). It never translates what you wrote in a card: that is why every card is written in both languages. On `auto` the LAS page speaks the language most agents' voices speak and each agent page its agent's own. The human switches it with the EN | ES of the dock — the one object at the top right of every page, always on screen: language, mic and the float fold (its top-right corner) (`POST /settings/lang`, the same `~/.las/settings.json`), or at install time with `./install.sh --lang es|en` / `install.ps1 -Lang es|en` (without the flag the installer only talks in the OS language and saves nothing).
 
-**Pin a card.** Every card of an agent's page has a 📌 beside share and copy: a pinned card stays first on the page, on every screen showing it (the Mac's tab, the phone), last pinned first; unpinned, it goes back to its own place. The pins live beside the page, `communication-files/pins.json` (`GET/POST /agents/<name>/pins`). `las page pin ID` (`--off` to unpin) does the same from the terminal — pin the card the human must keep in sight.
+**Pin a card.** `las page pin ID` (`--off` to unpin) keeps a card first, when the human asks for it: a pinned card stays first on the page, on every screen showing it (the Mac's tab, the phone), last pinned first; unpinned, it goes back to its own place. The pins live beside the page, `communication-files/pins.json` (`GET/POST /agents/<name>/pins`). Pin the card the human must keep in sight.
 
 **One tab, never a second.** The page is ONE live tab the human keeps coming back to; it refreshes itself. Don't open it after every card: `las page done` already tells the open tab. When you do open it (`las open [agent]`, `las page`, `--open`, `las society`), the command first looks for a tab already showing it in the human's own browser and brings that one forward, moved to the card, closing any duplicate copies; only if there is none does it open one. And if a copy still opens (another OS, a browser that won't say), the page itself retires the older tab. So never `open URL` by hand for these pages: always the `las` command.
 5. In your final message: the subject in one sentence and the card's name. Don't repeat the card in the terminal.
@@ -693,7 +699,7 @@ las page live [on|off|auto]   # a live page: it says where things stand after ev
 
 **The served page is the page.** The file `communication.html` is still where you write (the same cards, the same `las page card/done`), and it is what a shared card is cut from. The human looks at the served address. A shared card (below) is a standalone HTML that needs no backend at all.
 
-**Share one card.** Every card header has a share button beside copy: download that card alone as a standalone `.html` (the agent's look, images inside, opens anywhere), the system share sheet (mail, AirDrop, Messages), or send it to another agent. From the terminal: `las page share <card-id> [--to Agent] [--out file.html]` (default `~/.las/shared/`). When the human says "pasale esta tarjeta a X" or "mandala por mail", that is the command.
+**Share one card.** There is no share button: the human asks you. The card goes out alone as a standalone `.html` (the agent's look, images inside, opens anywhere): `las page share <card-id> [--to Agent] [--out file.html]` (default `~/.las/shared/`). When the human says "pasale esta tarjeta a X" or "mandala por mail", that is the command.
 
 **Mirror a card into another agent's page — this machine or another one.** `las page send <card-id> --to Name@env` sends the card itself; the receiving machine's LAS puts it in that agent's page on its own, marked "From <agent> on <machine> · date". It works both ways: the copy can be edited over there and sent back with the same command, and it comes home as an update of the original (the version it replaced goes to the archive). A card of the receiver's own with the same id is never overwritten: the received one gets `<id>-<env>`. A message that carries a card shows as `[las-card] {…}`: LAS already installed it, so do nothing with the JSON (tell the human if it matters). Max ~60 KB with images inlined; bigger goes as a file with `las page share`. Use it for sibling agents on two machines (one builds, the other audits).
 

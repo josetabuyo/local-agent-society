@@ -78,7 +78,7 @@ SVG classes: `box` (quiet shape), `key` (solid in the agent's ink) with `on-key`
 
 ## Every piece answers the hand
 
-Every block, table row, drawing and the card itself gets two quiet buttons in its corner, shown only while the hand is over it: **copy** (its text, with the card it is in) and **＋ expand** (asks the agent to improve and expand that part). Selected text gets the same pair beside it. The page adds them; the card only has to give them something to hold:
+Every block, table row and drawing gets two quiet buttons in its corner, shown only while the hand is over it: **copy** (its text, with the card it is in) and **＋ expand** (asks the agent to improve and expand that part). Selected text gets the same pair beside it. The page adds them; the card only has to give them something to hold. The card's own header has two, always in sight: **copy** (the whole card) and the **target** (a click names the card to the agent, which asks what to do with it; a double click asks for a better card; the mic can be dropped on it). Inside the LAS page a pin joins them, to keep the card on LAS's cover. Add no other button to a header:
 
 - one idea per block, so copy and ＋ take exactly that;
 - drawings inside a `<figure>` with a caption that says what they show (a bare `<svg>` gets no buttons, and its words are what copy and the mic carry);

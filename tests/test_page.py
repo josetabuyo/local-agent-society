@@ -223,6 +223,21 @@ def test_an_open_page_tab_is_reused_not_duplicated(monkeypatch):
     assert 'if application "Google Chrome" is running' in script and "active tab index" in script
 
 
+def test_a_cards_header_has_only_copy_the_target_and_inside_las_the_pin():
+    from pathlib import Path
+    root = Path(__file__).parent.parent / "cli"
+    page = (root / "page_template.html").read_text(encoding="utf-8")
+    for gone in ("shareButton", "share-menu", "pinButton(c, h) {\n    const b = h.appendChild(make('button', { className: 'pin'", "textContent: 'LAS' }"):
+        assert gone not in page, gone
+    assert "if (h && askTo && !single) refButton(c, h, title);" in page
+    assert "if (h && inLas && !archive && pageAgentName) lasPinButton(c, h);" in page
+    # the LAS page's mic asks the page inside it what it is over; the agent's guide knows both messages
+    assert "window.lasAbout" in page and "contentWindow.lasAbout" in (root / "society_template.html").read_text(encoding="utf-8")
+    guide = (root.parent / ".claude/skills/las-agent/SKILL.md").read_text(encoding="utf-8")
+    for line in ("🎯 Te señalo esta tarjeta", "🎯 I am pointing at this card", "➕ Ampliá esto en tu página"):
+        assert line in page and line in guide, line
+
+
 def test_a_pinned_card_is_kept_beside_the_page(tmp_path):
     from cli.commands.page import set_pin
     assert set_pin(tmp_path, "a") == ["a"]

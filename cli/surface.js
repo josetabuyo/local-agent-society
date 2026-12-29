@@ -181,7 +181,7 @@
     });
     // The dock carries the window wherever the page is scrolled: all of it but its buttons (lasBar's row included).
     carry += ', .dock';
-    gesture(document.body, 'move', 'button, a, input, select, textarea, summary, .glance, .share-menu, .grip');
+    gesture(document.body, 'move', 'button, a, input, select, textarea, summary, .glance, .grip');
     gesture(document.body.appendChild(lasMake('div', { className: 'grip', title: es ? 'Tamaño' : 'Size' })), 'resize');
     cover.addEventListener('dblclick', e => { if (!e.target.closest('button, a, input, select, textarea, .glance')) shell.next(root.dataset.size); });
     addEventListener('contextmenu', e => { if ('panel' in root.dataset) return; e.preventDefault(); shell.menu(es); });

@@ -328,7 +328,7 @@ html[data-size=icon] .talking { display: none; }
   const root = document.documentElement, es = root.lang.startsWith('es');
   const T = es ? {
     deck: 'Todos los agentes de esta Mac en un solo lugar: quién está trabajando, en qué, y un micrófono para hablarle a cualquiera.',
-    pins: 'Fijadas',
+    pins: 'Fijadas', aboutThis: 'Soltá para hablar sobre esto.',
     title: 'LAS', working: 'Trabajando ahora', awake: 'Con el widget abierto', asleep: 'Descansando',
     agents: n => n === 1 ? '1 agente' : `${n} agentes`, on: env => env ? ` en ${env}` : ' en esta Mac',
     busy: n => n === 1 ? '1 trabajando' : `${n} trabajando`, open: n => `${n} con el widget abierto`,
@@ -351,7 +351,7 @@ html[data-size=icon] .talking { display: none; }
     everyone: 'Todos los agentes', float: 'Flotar', unfloat: 'Volver a la ventana grande', floatHint: 'Convertir en widget: LAS en tu escritorio',
   } : {
     deck: 'Every agent on this Mac in one place: who is working, on what, and one mic to talk to any of them.',
-    pins: 'Pinned',
+    pins: 'Pinned', aboutThis: 'Let go to talk about this.',
     title: 'LAS', working: 'Working now', awake: 'Widget open', asleep: 'Resting',
     agents: n => n === 1 ? '1 agent' : `${n} agents`, on: env => env ? ` on ${env}` : ' on this Mac',
     busy: n => `${n} working`, open: n => `${n} with the widget open`,
@@ -565,7 +565,7 @@ html[data-size=icon] .talking { display: none; }
 
   // ── level 1 ──
   const society = $('.society');
-  // ── pinned cards: any agent's card, pinned to this page from its own page (the LAS pin), shown above every agent.
+  // ── pinned cards: any agent's card, pinned to this page from its own page (the pin in a card's header, inside its zoom here), shown above every agent.
   // Each is that agent's page in a frame, cut down to the one card and as tall as it. No pins, no band. ──
   const pinsBand = $('.band.pins'), pinsEl = $('.pinned', pinsBand);
   const fitPin = f => {
@@ -916,6 +916,7 @@ html[data-size=icon] .talking { display: none; }
         if (!rec) return;
         rec.chunks.push(out);
         rec.button.style.setProperty('--level', Math.min(1, peak * 3).toFixed(2));
+        if (rec.about) return;   // it says what letting go here does
         say(rec.agent, (handsFree ? T.handsFree(rec.agent.name) + ' ' : T.listening(rec.agent.name) + ' ') + clock((performance.now() - rec.t0) / 1000), 'rec');
       };
       src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
@@ -936,6 +937,7 @@ html[data-size=icon] .talking { display: none; }
   const stop = async (send = true) => {
     const r = rec; rec = null; handsFree = false;
     if (!r) return;
+    aboutIn();
     r.button.classList.remove('rec'); r.button.style.setProperty('--level', 0); syncMic();
     try { if (r.small?.rec.state === 'recording') r.small.rec.stop(); } catch {}
     r.stream?.getTracks().forEach(t => t.stop());
@@ -952,13 +954,20 @@ html[data-size=icon] .talking { display: none; }
         extra = `&duration_ms=${Math.round(secs * 1000)}${r.agent.by?.[0] ? '&from=' + encodeURIComponent(r.agent.by[0]) : ''}`
           + (!r.agent.person && r.agent.env && both(r.agent.env) ? '&person=1' : '');
       }
-      const res = await fetch(`/agents/${encodeURIComponent(r.agent.name)}/voice?origin=home&lang=${es ? 'es' : 'en'}${extra}`, { method: 'POST', headers: { 'content-type': type }, body });
+      const res = await fetch(`/agents/${encodeURIComponent(r.agent.name)}/voice?origin=home&lang=${es ? 'es' : 'en'}${extra}`, { method: 'POST', headers: { 'content-type': type, ...(r.about ? { 'x-las-about': encodeURIComponent(r.about.length > 1200 ? r.about.slice(0, 1200) + ' …' : r.about) } : {}) }, body });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.status);
       say(r.agent, r.agent.person ? T.sentPerson(r.agent.env) : T.sent(r.agent.name), 'idle', 4500);
     } catch (err) {
       say(r.agent, T.fail + err.message, 'idle', 8000);
     }
     setTimeout(() => { if (!rec) talkWire.style.display = 'none'; }, 1200);
+  };
+  // What the open agent's page has under a point of this one (cli/page_template.html lasAbout); no point: unmark it.
+  const aboutIn = (x, y) => {
+    try {
+      const f = $('iframe.frame', zoom), r = f.getBoundingClientRect(), on = x != null && !oneMic.contains(document.elementFromPoint(x, y)) && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+      return on ? f.contentWindow.lasAbout(x - r.left, y - r.top) : f.contentWindow.lasAbout();
+    } catch { return null; }
   };
   // Bound once per document: this page's, and the floating panel's (Document Picture-in-Picture) when it opens.
   const bindMic = (doc, win) => {
@@ -972,13 +981,20 @@ html[data-size=icon] .talking { display: none; }
     doc.addEventListener('pointerup', e => {
       if (!rec || !e.target.closest('.mic')) return;
       if (handsFree) { stop(); return; }
-      if (performance.now() - downAt < 300) { handsFree = true; say(rec.agent, T.handsFree(rec.agent.name), 'rec'); return; }
+      if (!rec.carried && performance.now() - downAt < 300) { handsFree = true; say(rec.agent, T.handsFree(rec.agent.name), 'rec'); return; }
       stop();
     });
     // Holding the mic, drag onto another agent (its card, its chip, its index line): the cable and the dictation
-    // move to it; let go there and it goes to that agent. Inside an agent's view there is nothing to drag to.
+    // move to it; let go there and it goes to that agent. Inside an agent's view it is dropped on its page: a card's target, a block, a row.
     doc.addEventListener('pointermove', e => {
-      if (!rec || handsFree || current) return;
+      if (!rec || handsFree) return;
+      if (current) {
+        if (!rec.from) { rec.from = [e.clientX, e.clientY]; return; }
+        if (!rec.carried && Math.hypot(e.clientX - rec.from[0], e.clientY - rec.from[1]) < 14) return;
+        rec.carried = true; rec.about = aboutIn(e.clientX, e.clientY);
+        if (rec.about) say(rec.agent, T.aboutThis, 'rec');
+        return;
+      }
       const hit = doc.elementsFromPoint(e.clientX, e.clientY).find(el => el.closest?.('.kid[data-name], .card[data-name], .kid[data-open], .tile[data-name]'));
       const el = hit?.closest('.kid[data-name], .card[data-name], .kid[data-open], .tile[data-name]');
       const n = el && (el.dataset.name || el.dataset.open), a = n && (byName.get(n) || remoteBy.get(n));
