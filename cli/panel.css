@@ -153,7 +153,8 @@ html[data-panel] .dock .float { display: none; }
 .las-panel.talk .bubble { --w: clamp(220px, calc(160% / var(--n)), 520px); position: relative; width: var(--w); margin: 0;
   margin-left: clamp(0px, calc(var(--c) - var(--w) / 2), calc(100% - var(--w))); padding: 10px 13px 9px; background: var(--agent); color: var(--on-agent);
   box-shadow: 0 0 0 2px var(--on-agent); font: 500 16px/1.35 var(--text, serif); cursor: pointer; }
-.las-panel.talk .bubble.human { box-shadow: 0 0 0 2px currentColor; background: transparent; color: inherit; }
+/* yours: the agent's ink too, told apart by a white edge on the side you speak from */
+.las-panel.talk .bubble.human { box-shadow: 0 0 0 2px var(--on-agent), 9px 0 0 2px #fff; }
 .las-panel.talk .bubble b { display: block; font: 800 14px/1.2 var(--display); margin-bottom: 4px; }
 .las-panel.talk .bubble span { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
 .las-panel.talk .bubble.whole span { -webkit-line-clamp: unset; }

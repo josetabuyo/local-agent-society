@@ -493,14 +493,15 @@
       if (my !== turn) return;
       const ink = new Map([...(state.agents || []), ...(state.remote || [])].map(a => [a.name, a]));
       const scope = name ? [name, ...(state.agents || []).filter(a => a.parent === name).map(a => a.name)] : [];
-      const HUMAN = '·human';
-      const who = m => m.from === 'queue' || m.from === 'speech-queue' ? m.to : m.source === 'human' ? HUMAN : m.from;
+      // what you say has no column of its own: it is the agent's you said it to, in its color, signed by you
+      const human = m => m.source === 'human' && m.from !== 'queue' && m.from !== 'speech-queue';
+      const who = m => m.from === 'queue' || m.from === 'speech-queue' ? m.to : human(m) ? m.to || m.from : m.from;
       const cols = [...(name ? [name] : [to()].filter(Boolean))];   // who you talk to is always in sight
       const strip = (m, s) => m.kind === 'speak' ? m.text.replace(/^(Reportando|Reporting): /, '').replace(new RegExp(`\\s${s.replace(/[^\w\s-]/g, '\\$&')}\\.$`), '') : m.text;
       let last = null, shown = 0;
       const chip = c => {
         const a = ink.get(c), mine = a && !c.includes('@');
-        const stem = el('i', {}), b = el(mine ? 'button' : 'span', { className: 'chip' }, el('span', { className: 'way', innerHTML: MICS + KEYS }), c === HUMAN ? t('Vos', 'You') : c);
+        const stem = el('i', {}), b = el(mine ? 'button' : 'span', { className: 'chip' }, el('span', { className: 'way', innerHTML: MICS + KEYS }), c);
         for (const x of [b, stem]) if (a) { x.style.setProperty('--agent', a.color); x.style.setProperty('--on-agent', a.on_color); }
         heads.append(stem, b);
         if (mine) {
@@ -560,16 +561,16 @@
         if (!fresh.length) return;
         const stick = list.scrollTop + list.clientHeight >= list.scrollHeight - 40;
         for (const m of fresh) {
-          const s = who(m); if (!cols.includes(s)) cols.push(s);
+          const s = who(m), you = human(m); if (!cols.includes(s)) cols.push(s);
           const a = ink.get(s) || ink.get(String(s).split('@')[0]);
-          const bubble = el('p', { className: 'bubble' + (s === HUMAN ? ' human' : '') },
-            el('b', { textContent: (s === HUMAN ? t('Vos', 'You') : s) + (m.from !== 'queue' && m.from !== 'speech-queue' && m.to && m.to !== s ? ' → ' + m.to : '') }),
+          const bubble = el('p', { className: 'bubble' + (you ? ' human' : '') },
+            el('b', { textContent: you ? t('Vos', 'You') + ' → ' + s : s + (m.from !== 'queue' && m.from !== 'speech-queue' && m.to && m.to !== s ? ' → ' + m.to : '') }),
             el('span', { textContent: m.kind === 'audio' || m.audio ? '🎙 ' + t('Audio', 'Audio') : strip(m, s) }),
             el('time', { textContent: new Date(m.ts).toLocaleTimeString(es ? 'es' : 'en', { hour: '2-digit', minute: '2-digit' }) }));
           bubble.dataset.who = s;
           if (a) { bubble.style.setProperty('--agent', a.color); bubble.style.setProperty('--on-agent', a.on_color); }
-          // One press shows it whole; two go to its agent's window, as a click on its notification does (yours: to whom you spoke).
-          const agent = s === HUMAN ? m.to : s, here = ink.get(agent) && !agent.includes('@');
+          // One press shows it whole; two go to its agent's window, as a click on its notification does.
+          const agent = s, here = ink.get(agent) && !agent.includes('@');
           if (here) bubble.title = t(`Doble clic: ir a ${agent}`, `Double click: go to ${agent}`);
           lasPresses(bubble, () => { if (!getSelection().toString()) bubble.classList.toggle('whole'); }, () => {
             getSelection().removeAllRanges();
