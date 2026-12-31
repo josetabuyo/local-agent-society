@@ -42,6 +42,8 @@ LAST = "--last"
 CLEAR_RE = re.compile(r"^\s*(?:/|barra\s+)?(?:clear|reset|new conversation|nueva conversaci[oó]n|"
                       r"(?:borrar|borra|limpiar|limpia) (?:la )?conversaci[oó]n)\s*[.!]?\s*$", re.I)
 NEW_CONVERSATION = "[las-new-conversation]"
+# The whole answer to a message that needs none: nothing is sent, nothing is spoken.
+NOTHING = "[las-nothing]"
 
 
 def voice_instructions(name: str, locale: str) -> str:
@@ -54,13 +56,21 @@ def voice_instructions(name: str, locale: str) -> str:
         f"LAS never transcribes. Decode a recording yourself first (e.g. `whisper <file> --model turbo --language <lang from "
         f"the JSON> --output_format txt --output_dir \"$TMPDIR\"`) and act on what was said. If all it says is to "
         f"start a new conversation (\"nueva conversación\", \"/clear\"), answer exactly {NEW_CONVERSATION} and nothing else. "
+        f"WHO SPOKE decides who gets your final message. A message with no header is the human's: your final message is "
+        f"spoken to them. One that starts with \"[LAS message from X]\" is from X, ANOTHER AGENT, not the human: your final "
+        f"message is sent to X and the human hears nothing. So then: do what X needs and end with the answer X needs, or with "
+        f"exactly {NOTHING} when it needs none (a notice, an \"ok\"; never answer with thanks or \"received\"). If X is answering "
+        f"something you asked on the human's behalf, the human is waiting for YOU: once you have what matters, tell them the "
+        f"result yourself, once and for everybody, with `las speak \"...\" --name {json.dumps(name)}`, and end with {NOTHING}; "
+        f"while other answers are still missing, just end with {NOTHING}. While the human talks with you, you are their one "
+        f"voice: ask the other agents with `las agent send`, gather what they say, and report it yourself. "
         f"Do the work they ask for with your tools as usual. Then end with a short spoken answer in {lang}: "
         f"plain sentences, no markdown, no lists, no code, no tables, no URLs or file paths unless asked — "
         f"two or three sentences unless they ask for more. If you need a decision, ask ONE short question and "
         f"stop: their next message is the answer. This session is ALREADY connected to LAS ({VOICE_ENV}=1): skip "
         f"every /las-agent session-start step — no `las bridge status`, `las agent register`, `las agent poll`, "
-        f"no probe ack, no session title, no `las speak`, no closing report — and never mention live delivery or "
-        f"`las claude --resume`. LAS speaks your final message for you."
+        f"no probe ack, no session title, no `las speak` on the human's own turns, no closing report — and never mention live delivery or "
+        f"`las claude --resume`. LAS delivers your final message for you."
     )
 
 
@@ -157,12 +167,24 @@ def failure_text(locale: str, detail: str) -> str:
     return (f"No pude completar ese turno: {detail}" if spanish else f"I couldn't finish that turn: {detail}")
 
 
+def from_agent(text: str, env=os.environ) -> str | None:
+    """The message as the model must read it when another agent wrote it (the bridge says who in LAS_*); None = the human's."""
+    sender = env.get("LAS_FROM", "")
+    if env.get("LAS_SOURCE") != "agent" or not sender or sender == env.get("LAS_AGENT"):
+        return None
+    wrote = env.get("LAS_YOU_WROTE", "")
+    return f"[LAS message from {sender}]" + (f" (the last thing you wrote to it, {wrote})" if wrote else "") + f"\n{text}"
+
+
 def run_turn(runtime: str, conv: str, text: str, *, name: str, locale: str, cwd: str,
              account: str | None = None, run=subprocess.run, claude: str = "claude") -> str:
     """One turn of the conversation `conv`; returns what to say (never raises for a failed run)."""
     if runtime not in RUNTIMES:
         raise ValueError(f"unknown voice runtime {runtime!r} (one of {', '.join(RUNTIMES)})")
-    if CLEAR_RE.match(text or ""):
+    agents = from_agent(text)
+    if agents:
+        text = agents
+    elif CLEAR_RE.match(text or ""):
         clear(conv)
         return cleared_text(locale)
     env = {**os.environ, VOICE_ENV: "1"}
@@ -200,6 +222,8 @@ def run_turn(runtime: str, conv: str, text: str, *, name: str, locale: str, cwd:
     if answer.strip() == NEW_CONVERSATION:
         clear(conv)
         return cleared_text(locale)
+    if answer.strip().endswith(NOTHING):   # said alone, or after a stray line meant for nobody
+        return ""
     return answer.strip()
 
 

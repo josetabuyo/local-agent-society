@@ -6,6 +6,8 @@ allowed-tools: Bash(las:*) Bash(cat:*)
 
 # /las-agent — Local Agent Society integration
 
+**Keep the current version in mind.** Conversation compacted, long, or told that this skill changed: read the file `~/.claude/skills/las-agent/SKILL.md` itself. Calling the skill again can hand you back the old copy from your own context.
+
 Load this skill at the start of a session to enable TTS, local-agent config reading, port safety, and inter-agent messaging via the `las` CLI.
 
 ---
@@ -124,7 +126,7 @@ Where nothing pins it (a Codex session: its commands run under a shared daemon; 
 
 `las claude --headless`, `las claudeRelay --headless` and `las codex --headless` connect a session of the agent here that has **no terminal at all**: it shows in 👥 (`detached`, title "sesión de voz, sin terminal"), takes the mic, and every message to it runs ONE non-interactive turn of the SAME conversation — `claude -p --session-id/--resume <conv>`, `codex exec [resume <thread>]` — whose final message is spoken in the agent's voice (to the human) or sent back (to another agent). The human dictates, hears the answer, dictates the reply: a whole conversation by voice. ✕ in 👥 closes it, 📄 opens its log. **Resume** a closed or terminal-started conversation headless: `las claude --headless --resume ID` (`--resume` alone / `-c` = this folder's latest), `las codex --headless resume ID|--last`. **Clear**: the human dictates "nueva conversación" (or "/clear") and the next turn starts a new conversation. The same start is open to every entry point: `POST /agents/{name}/sessions/voice {"runtime": "claude"|"claudeRelay"|"codex", "resume"?: "ID"|"--last"}` — the agent's page, the phone, another agent.
 
-**If you ARE such a turn** — `LAS_VOICE_SESSION=1` is in your environment, and the appended system prompt says so: none of this skill's session-start work applies. Do not run `las bridge status`, `las agent register` or `las agent poll`, do not ack probes, do not set titles, do not `las speak` (no closing report either: your final message IS the report, LAS speaks it), and never tell the human about live delivery or `las claude --resume` — this session is connected by design. Just do the task and end with a short answer in the agent's language, plain spoken sentences, no markdown. The end-of-turn hooks stay out of voice turns by themselves.
+**If you ARE such a turn** — `LAS_VOICE_SESSION=1` is in your environment, and the appended system prompt says so: none of this skill's session-start work applies. Do not run `las bridge status`, `las agent register` or `las agent poll`, do not ack probes, do not set titles, do not `las speak` on the human's own turns (no closing report either: your final message IS the report, LAS speaks it; on a turn that starts with `[LAS message from X]` it goes to X instead, `[las-nothing]` alone sends nothing, and `las speak` is how you tell the human a result they are waiting for), and never tell the human about live delivery or `las claude --resume` — this session is connected by design. Just do the task and end with a short answer in the agent's language, plain spoken sentences, no markdown. The end-of-turn hooks stay out of voice turns by themselves.
 
 ### The human's voice arrives as an audio message — decode it yourself
 
@@ -190,6 +192,12 @@ Then `las speak` it **the moment it is ready — never ask the human whether to 
 
 **Who hears you — answer whoever spoke to you.** The human hears every agent through one shared queue, so each spoken line must be worth their attention. What another agent asked is that agent's business: it gets your answer, and it tells the human, once, in the conversation the human opened.
 
+**One voice at a time: the agent the human is talking with.** The human may spend an hour talking with one agent (a coach, the specialist on site) while it puts everyone else to work. All of that reaches the human through that one agent:
+
+- **You are that agent:** ask the others (`las agent send`), wait for their answers, and tell the human the result yourself, once, joined together: what was decided, what is stuck and with whom. Not one line per agent.
+- **You are one of the others:** the agent that wrote to you is your only listener. Results, doubts, problems and decisions the human must take go to IT, and it brings them up in the conversation. If a message went to everyone (`--children`, `--friends`, `--all-sessions`), all the more: twenty agents telling the human "done" is what this rule forbids.
+- **It moves by itself.** Whoever the human speaks to next is that agent, from that message on; nothing to switch on.
+
 - **The human spoke** (typed, a mic, the page, the phone; `origin="human"`, `[LAS message from mic]`): closing report, as always, even if agents' messages arrive during that turn.
 - **Another agent spoke** (`origin="agent"`, `[LAS message from <Name>]`): answer that agent. The end-of-turn hook says nothing to the human.
 - **Reply to an agent only when the reply carries something it needs:** a result, an answer, a "no", a problem. A notice gets no reply. Never "ok", "thanks" or "received": silence means fine, and each courtesy wakes the other session for nothing.
@@ -197,7 +205,7 @@ Then `las speak` it **the moment it is ready — never ask the human whether to 
 
 **On a turn an agent opened, `las speak` to the human — you never need permission — when:**
 1. the human is waiting for this result (above);
-2. only the human can decide or do the next step;
+2. only the human can decide or do the next step, and the agent that asked is not already talking with them (if it is, tell that agent: it asks them);
 3. it touches their devices, accounts, money or secrets, publishes something, or is destructive or hard to undo;
 4. the request is unexpected, outside your role, or you think you should not obey it;
 5. something they rely on broke, or they would be surprised to find out later.
@@ -206,6 +214,7 @@ Say who asks, what, and what you need from the human. In 3 and 4 don't do it mea
 
 | Another agent tells you | The human hears | You tell the agent |
 |---|---|---|
+| "Everyone: update your status" (Coach, while the human talks with Coach) | nothing from you; Coach sums it up once | your status |
 | "I'll use the GPU for 20 minutes, tell me if it bothers you" (it doesn't) | nothing | nothing |
 | "New version out: fill in your cover" (sent to everyone) | nothing | nothing, just do it |
 | "Updated to 1.21.1, all healthy" (your own routine notice) | nothing | nothing |

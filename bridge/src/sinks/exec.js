@@ -36,7 +36,8 @@ export class ExecSink {
     const { envelope, agent } = ctx;
     // Detached, the command is a one-shot request runner: housekeeping kinds
     // (a title request…) are not requests for it.
-    if (this.answer && !['message', 'command'].includes(envelope.kind)) return Promise.resolve();
+    // Another computer's agent arrives as `vortex-relay-delivery`: a message like any other.
+    if (this.answer && !['message', 'command', 'audio', 'vortex-relay-delivery'].includes(envelope.kind)) return Promise.resolve();
     return new Promise((resolve, reject) => {
       const isWin = process.platform === 'win32';
       const line = this.textAs === 'arg' ? `${this.command} ${quoteArg(envelope.text)}` : this.command;
@@ -44,7 +45,7 @@ export class ExecSink {
       const child = this.spawnImpl(file, args, {
         cwd: this.cwd,
         // Windows pipes carry the console code page unless the program is told otherwise.
-        env: { ...process.env, ...(isWin ? { PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' } : {}), LAS_AGENT: agent, LAS_AGENT_DIR: this.cwd, LAS_FROM: envelope.from, LAS_KIND: envelope.kind, LAS_SOURCE: envelope.source, LAS_TEXT: envelope.text, LAS_MSG_ID: envelope.id, ...(envelope.audio && envelope.audio.path ? { LAS_AUDIO: envelope.audio.path } : {}) },
+        env: { ...process.env, ...(isWin ? { PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8' } : {}), LAS_AGENT: agent, LAS_AGENT_DIR: this.cwd, LAS_FROM: envelope.from, LAS_KIND: envelope.kind, LAS_SOURCE: envelope.source, LAS_TEXT: envelope.text, LAS_MSG_ID: envelope.id, LAS_YOU_WROTE: envelope.you_wrote || '', ...(envelope.audio && envelope.audio.path ? { LAS_AUDIO: envelope.audio.path } : {}) },
         stdio: ['pipe', 'pipe', 'inherit'],
       });
       let out = '';

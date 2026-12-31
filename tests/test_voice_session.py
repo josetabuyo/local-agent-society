@@ -178,3 +178,27 @@ def test_start_voice_session_connects_names_it_and_takes_the_mic(tmp_path, monke
     assert " voice-turn claude " in seen["command"] and seen["runtime"] == "claude"
     assert seen["title"] == "sesión de voz, sin terminal" and seen["d"] == Path(tmp_path)
     assert posts == ["/agents/Robo/sessions/claude-x/touch"] and out["sid"] == "claude-x"
+
+
+# ── who spoke decides who hears (las-agent skill, "Who hears you") ──
+def test_another_agents_message_says_so_and_never_clears_the_conversation(tmp_path, monkeypatch):
+    monkeypatch.setattr(v, "VOICE_DIR", tmp_path / "voice")
+    monkeypatch.setenv("LAS_AGENT", "Coach")
+    monkeypatch.setenv("LAS_FROM", "Ana@uy-mac")
+    monkeypatch.setenv("LAS_SOURCE", "agent")
+    monkeypatch.setenv("LAS_YOU_WROTE", "10:15 ¿cómo vas?")
+    run, calls = recorder(Done("Seguí con eso."))
+    assert v.run_turn("claude", "w1", "reset", name="Coach", locale="es-MX", cwd=str(tmp_path), run=run) == "Seguí con eso."
+    assert "[LAS message from Ana@uy-mac] (the last thing you wrote to it, 10:15 ¿cómo vas?)\nreset" in calls[-1][0]
+
+
+def test_an_answer_nobody_needs_is_not_sent(tmp_path, monkeypatch):
+    monkeypatch.setattr(v, "VOICE_DIR", tmp_path / "voice")
+    run, _ = recorder(Done("[las-nothing]\n"))
+    assert v.run_turn("claude", "w2", "listo", name="Coach", locale="es-MX", cwd=str(tmp_path), run=run) == ""
+
+
+def test_the_humans_message_reaches_it_as_it_is(monkeypatch):
+    for source, sender in (("human", "Coach"), ("agent", "Coach"), ("", "")):
+        monkeypatch.setenv("LAS_AGENT", "Coach"); monkeypatch.setenv("LAS_FROM", sender); monkeypatch.setenv("LAS_SOURCE", source)
+        assert v.from_agent("hola") is None

@@ -39,3 +39,13 @@ test('an answer to a human who came with no agent name is spoken, never sent to 
   await answer({ to: 'human', text: 'listo', origin: 'human' });
   assert.deepEqual([sent, spoken], [[], ['listo']]);
 });
+
+test('a detached session gets an agent of another computer, with the last thing it wrote to it; relay errors are not messages', async () => {
+  const { ExecSink } = await import('../src/sinks/exec.js');
+  const got = [];
+  const sink = new ExecSink({ command: 'printf "%s|%s|%s" "$LAS_FROM" "$LAS_SOURCE" "$LAS_YOU_WROTE"', shell: '/bin/sh', echo: { write() {} }, answer: async (a) => got.push(a) });
+  const deliver = (kind) => sink.deliver({ agent: 'Coach', envelope: { id: '1', from: 'Ana@uy-mac', source: 'agent', kind, text: 'hola', you_wrote: '10:15 pregunta' } });
+  await deliver('vortex-relay-delivery');
+  await deliver('vortex-relay-direct-error');
+  assert.deepEqual(got, [{ to: 'Ana@uy-mac', text: 'Ana@uy-mac|agent|10:15 pregunta', origin: 'agent' }]);
+});
