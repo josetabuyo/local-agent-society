@@ -415,16 +415,30 @@
       const ripple = () => { const b = area.getBoundingClientRect(); touch(b.left + Math.min(b.width, area.value.length * 17 % Math.max(60, b.width)), b.top); };
       big(); say(hint);
       area.oninput = () => { draft = area.value; big(); ripple(); };
-      let hold = null, before = null, waves = null;
-      const quiet = () => { clearTimeout(hold); hold = null; };
+      // Writing, a space is a space however slow the finger or the page: only one really held is the mic. The key itself
+      // says so (it repeats, and its own clock counts), never a timer alone, which also runs while the page is stuck.
+      // Typing on after that means it was a space after all: what was recorded is thrown away, the space is put back.
+      const HELD = 500;
+      let hold = null, before = null, since = 0, mine = false, waves = null;
+      const quiet = () => { clearTimeout(hold); hold = null; before = null; };
+      const begin = () => {
+        const [value, from, to] = before; quiet(); mine = [value, from, to];
+        area.value = draft = value; area.setSelectionRange(from, to); big(); voice.start(dest());
+      };
       area.addEventListener('keydown', e => {
         if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (voice?.live()) voice.stop(true); else form.requestSubmit(); return; }
-        if (!voice || voice.live()) return;
+        if (!voice) return;
+        if (voice.live()) {
+          if (!mine || e.key.length !== 1 || e.key === ' ' || e.metaKey || e.ctrlKey || e.altKey) return;
+          voice.stop(false);
+          const [value, from, to] = mine; area.value = draft = value.slice(0, from) + ' ' + value.slice(to); area.setSelectionRange(from + 1, from + 1); big();
+          return;   // and the letter follows
+        }
         if (e.key !== ' ' || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) { quiet(); return; }
-        if (e.repeat) { e.preventDefault(); return; }
-        before = [area.value, area.selectionStart, area.selectionEnd]; quiet();
-        // held: the spaces it wrote are taken back
-        hold = setTimeout(() => { hold = null; area.value = draft = before[0]; area.setSelectionRange(before[1], before[2]); big(); voice.start(dest()); }, LAS_HOLD);
+        if (e.repeat) { e.preventDefault(); if (before && e.timeStamp - since >= HELD) begin(); return; }
+        quiet(); before = [area.value, area.selectionStart, area.selectionEnd]; since = e.timeStamp; mine = false;
+        // a keyboard set not to repeat: twice as long, and only if no key is waiting to be read
+        hold = setTimeout(() => { hold = setTimeout(() => { if (before) begin(); }, 80); }, HELD * 2);
       });
       area.addEventListener('keyup', e => { if (e.key === ' ') quiet(); }); area.addEventListener('blur', quiet);
       document.addEventListener('las:rec', e => {
