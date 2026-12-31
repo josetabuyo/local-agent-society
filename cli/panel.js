@@ -512,7 +512,10 @@
       const who = m => m.from === 'queue' || m.from === 'speech-queue' ? m.to : human(m) ? m.to || m.from : m.from;
       const cols = [...(name ? [name] : [to()].filter(Boolean))];   // who you talk to is always in sight
       const strip = (m, s) => m.kind === 'speak' ? m.text.replace(/^(Reportando|Reporting): /, '').replace(new RegExp(`\\s${s.replace(/[^\w\s-]/g, '\\$&')}\\.$`), '') : m.text;
-      let last = null, shown = 0;
+      let last = null, shown = 0, end = true;
+      // Reading the end stays at the end, whatever changes the room it has (the window's size, the sheet under it).
+      const seen = new Set(), toEnd = () => { list.scrollTop = list.scrollHeight; };
+      list.addEventListener('scroll', () => { end = list.scrollTop + list.clientHeight >= list.scrollHeight - 40; }, { passive: true });
       const chip = c => {
         const a = ink.get(c), mine = a && !c.includes('@');
         const stem = el('i', {}), b = el(mine ? 'button' : 'span', { className: 'chip' }, el('span', { className: 'way', innerHTML: MICS + KEYS }), c);
@@ -567,13 +570,13 @@
       };
       const look = async () => {
         const q = new URLSearchParams({ limit: '160', agents: scope.join(',') });
-        if (last != null) q.set('after', String(last));
+        if (last != null) q.set('after', String(last - 120000));   // a message can arrive after a later one (another computer's): look back, each once
         const r = await api((location.pathname.startsWith('/device/') ? '/device' : '') + '/conversation?' + q).catch(() => null);
         if (!r || my !== turn) return;
-        const fresh = r.messages.filter(m => m.text && !['react', 'probe', 'cc', 'title-request'].includes(m.kind));
-        if (r.messages.length) last = r.messages[r.messages.length - 1].ts;
+        const fresh = r.messages.filter(m => { const k = m.id || `${m.from}:${m.ts}:${m.text}`; return !seen.has(k) && seen.add(k) && m.text && !['react', 'probe', 'cc', 'title-request'].includes(m.kind); });
+        if (r.messages.length) last = Math.max(last ?? 0, r.messages[r.messages.length - 1].ts);
         if (!fresh.length) return;
-        const stick = list.scrollTop + list.clientHeight >= list.scrollHeight - 40;
+        const stick = end;
         for (const m of fresh) {
           const s = who(m), you = human(m); if (!cols.includes(s)) cols.push(s);
           const a = ink.get(s) || ink.get(String(s).split('@')[0]);
@@ -581,7 +584,7 @@
             el('b', { textContent: you ? t('Vos', 'You') + ' → ' + s : s + (m.from !== 'queue' && m.from !== 'speech-queue' && m.to && m.to !== s ? ' → ' + m.to : '') }),
             el('span', { textContent: m.kind === 'audio' || m.audio ? '🎙 ' + t('Audio', 'Audio') : strip(m, s) }),
             el('time', { textContent: new Date(m.ts).toLocaleTimeString(es ? 'es' : 'en', { hour: '2-digit', minute: '2-digit' }) }));
-          bubble.dataset.who = s;
+          bubble.dataset.who = s; bubble.dataset.ts = m.ts;
           if (a) { bubble.style.setProperty('--agent', a.color); bubble.style.setProperty('--on-agent', a.on_color); }
           // One press shows it whole; two go to its agent's window, as a click on its notification does.
           const agent = s, here = ink.get(agent) && !agent.includes('@');
@@ -591,15 +594,17 @@
             if (!here) return;
             if (agent === name && location.pathname !== '/') close(); else lasGo(shell, agent);
           });
-          list.append(bubble); shown++;
+          let before = null; for (let b = list.lastChild; b && +b.dataset.ts > m.ts; b = b.previousSibling) before = b;
+          list.insertBefore(bubble, before); shown++;
         }
         while (list.children.length > 400) list.firstChild.remove();
         place();
         mark();
-        if (stick || shown === fresh.length) list.scrollTop = list.scrollHeight;
+        if (stick || shown === fresh.length) toEnd();
       };
       let wide = 0; const ro = new ResizeObserver(() => { if (cols.length && heads.clientWidth !== wide) { wide = heads.clientWidth; place(); } }); ro.observe(heads);
-      let timer = null; stopLog = () => { clearInterval(timer); off.abort(); ro.disconnect(); comp?.stop(); sheet = null; };
+      const room = new ResizeObserver(() => { if (end) toEnd(); }); room.observe(list);
+      let timer = null; stopLog = () => { clearInterval(timer); off.abort(); ro.disconnect(); room.disconnect(); comp?.stop(); sheet = null; };
       compose(dock.dataset.lead === 'keys');
       await look(); if (my === turn) timer = setInterval(look, 3000);
     };
