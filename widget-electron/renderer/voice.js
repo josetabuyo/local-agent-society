@@ -248,12 +248,31 @@ function beep(freq, ms) {
 // A recording is never silent to start or to end: rising before the mic opens, falling when it closes.
 const ping = (rising) => { beep(rising ? 880 : 1320, 90); setTimeout(() => beep(rising ? 1320 : 880, 90), 110); };
 
+// (The pages have the same one: cli/surface.js lasOpenMic.)
+// The mic, raw: stereo when it is. Some Macs say "two channels" for their one built-in mic and then hand over pure
+// zeros (uy-mac, 2026-12-31: every take silent), so a stereo mic proves it sounds once; if it doesn't, it is opened
+// as one channel, and that is remembered for that mic.
+const openMic = async () => {
+  const key = id => 'las-mic:' + id, known = id => { try { return localStorage[key(id)]; } catch { return ''; } }, keep = (id, v) => { try { localStorage[key(id)] = v; } catch {} };
+  const get = n => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: n, sampleRate: { ideal: 48000 }, sampleSize: { ideal: 24 } } });
+  const stream = await get({ ideal: 2 }), { channelCount = 1, deviceId = '' } = stream.getAudioTracks()[0].getSettings(), was = known(deviceId);
+  if (channelCount < 2 || was === 'stereo') return stream;
+  if (was !== 'mono') {
+    const ctx = new AudioContext(), ear = ctx.createAnalyser(), data = new Float32Array(ear.fftSize);
+    ctx.createMediaStreamSource(stream).connect(ear);
+    let heard = false;
+    for (let i = 0; i < 12 && !heard; i++) { await new Promise(r => setTimeout(r, 40)); ear.getFloatTimeDomainData(data); heard = data.some(v => v !== 0); }
+    ctx.close().catch(() => {});
+    if (heard) { keep(deviceId, 'stereo'); return stream; }
+    keep(deviceId, 'mono');
+  }
+  stream.getTracks().forEach(t => t.stop());
+  return get({ exact: 1 }).catch(() => get(1));
+};
+
 /** The mic as it hears, no processing, written by main as a 24-bit WAV as it goes. */
 async function capture(name) {
-  const raw = await navigator.mediaDevices.getUserMedia({ audio: {
-    echoCancellation: false, noiseSuppression: false, autoGainControl: false,
-    channelCount: { ideal: 2 }, sampleRate: { ideal: 48000 }, sampleSize: { ideal: 24 },
-  } });
+  const raw = await openMic();
   const settings = raw.getAudioTracks()[0].getSettings();
   let ctx;
   try { ctx = new AudioContext(settings.sampleRate ? { sampleRate: settings.sampleRate } : undefined); } catch { ctx = new AudioContext(); }

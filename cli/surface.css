@@ -176,3 +176,8 @@ html[data-shell]:not([data-size=icon], [data-size=title], [data-door]) .dock[dat
 /* an agent's tile carried off the page (cli/surface.js lasLift): a slab of its ink under the hand */
 html.las-lifting, html.las-lifting * { cursor: grabbing !important; }
 .las-ghost { position: fixed; z-index: 99; transform: translate(-40px, -50%); pointer-events: none; padding: 16px 20px; background: var(--agent); color: var(--on-agent); font: 900 30px/1 var(--display); letter-spacing: -.03em; white-space: nowrap; }
+/* the mic, chosen: ringed; the space bar held talks through it */
+.dock[data-armed] button.mic { box-shadow: 0 0 0 3px var(--dock-bg), 0 0 0 6px var(--dock-ink); }
+html[data-shell] .dock[data-armed]:not([data-panel]) { opacity: 1; }
+.dock[data-lead=keys] button.mic { box-shadow: none; transition: none; }   /* small, it carries no ring with it */
+.dock[data-lead=keys][data-state=rec] button.mic, .dock[data-lead=keys] button.mic.rec { background: var(--bad, #c62a2f) !important; color: #fff !important; }

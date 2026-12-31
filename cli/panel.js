@@ -2,13 +2,14 @@
   // As a widget the window grows to a size that suits it and goes back to the exact one it had. `who()`: the agent being
   // looked at (null: all of them, the LAS page); `to()`: who the keyboard writes to; `agents()`: everyone, on the LAS page.
   // `voice`: this page's mic ({ start(agent), stop(send) }), for the space bar held on the sheet.
-  const lasPanel = ({ es, shell, dock, layout, who, to, agents = () => [], voice = null }) => {
+  const lasPanel = ({ es, shell, dock, layout, who, to, agents = () => [], voice = null, lead = null }) => {
     const root = document.documentElement, still = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const t = (a, b) => es ? a : b, kept = () => { try { return JSON.parse(sessionStorage.lasPanel || 'null'); } catch { return null; } };
     const el = (tag, props, ...kids) => { const e = lasMake(tag, props); e.append(...kids.filter(k => k != null)); return e; };
     const svg = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
     const GEAR = svg('<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/><circle cx="12" cy="12" r="6.4"/>');
     const KEYS = svg('<rect x="2.5" y="5.5" width="19" height="13"/><path d="M6.5 9.5h.01M10.200 9.5h.01M13.800 9.5h.01M17.500 9.5h.01M7.500 14.500h9"/>');
+    const MICS = '<svg class="m" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3.5 3.5 0 0 0 3.5-3.5v-6a3.5 3.5 0 0 0-7 0v6A3.5 3.5 0 0 0 12 15Zm6-3.5a1 1 0 1 0-2 0 4 4 0 0 1-8 0 1 1 0 1 0-2 0 6 6 0 0 0 5 5.91V20H8.5a1 1 0 1 0 0 2h7a1 1 0 1 0 0-2H13v-2.59a6 6 0 0 0 5-5.91Z"/></svg>';
     const SOUND = svg('<path d="M4 9.500v5h3.500L12 18.500V5.500L7.500 9.500z"/><path class="on" d="M15.500 9a4.200 4.200 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/><path class="off" d="M16 9.500l5 5M21 9.500l-5 5"/>');
     const api = async (path, method = 'GET', body) => {
       const r = await fetch(path, { method, cache: 'no-store', headers: body ? { 'content-type': 'application/json' } : {}, body: body && JSON.stringify(body) });
@@ -27,7 +28,9 @@
       e.preventDefault(); pendingLink = text; open('config', who());
     });
 
-    let sizeWas = null, box = null, kind = null, name = null, at = 0, draft = '', turn = 0, busy = false, stopArt = () => {}, stopLog = () => {}, taping = null;   // taping(send): ends what the space bar is recording
+    let sizeWas = null, box = null, kind = null, name = null, at = 0, draft = '', turn = 0, busy = false, stopArt = () => {}, stopLog = () => {}, sheet = null, own = null;   // sheet(on): the message under the conversation
+    const ask = to; to = () => own || ask();
+    const aim = n => { if (voice) voice.aim(n); else { own = n; document.dispatchEvent(new CustomEvent('las:aim')); } };
     const button = (cls, html, label, k) => {
       const b = el('button', { type: 'button', className: cls, innerHTML: html, title: label, onclick: () => toggle(k) });
       b.setAttribute('aria-label', label); b.setAttribute('aria-pressed', 'false'); return b;
@@ -36,6 +39,17 @@
     const left = dock.querySelector('.set, .lang');
     if (left) left[shell ? 'prepend' : 'append'](gear);
     dock.append(keys);
+    // The keyboard and the mic trade places with one press on the small one: what is in the middle is how you talk.
+    // In the middle, a press opens the message: under the conversation if it is on screen, else on its own sheet.
+    keys.onclick = () => {
+      if (lead && dock.querySelector('.mic:not([hidden])') && dock.dataset.lead !== 'keys') { if (voice?.live()) voice.stop(false); lasArm(dock, false); lead(); }
+      else if (sheet) box.querySelector('textarea')?.focus() ?? sheet(true);
+      else toggle('write');
+    };
+    document.addEventListener('las:lead', () => {
+      const typing = dock.dataset.lead === 'keys';
+      if (sheet) sheet(typing); else if (typing && kind !== 'write') open('write'); else if (!typing && kind === 'write') close();
+    });
 
     // ── open, switch, close ──
     const toggle = k => kind === k ? close() : open(k);
@@ -58,11 +72,12 @@
       await shell?.panel(null, !still, typeof shape === 'string' ? shape : null);
       kind = null; busy = false; turn++; stopArt(); stopLog(); box?.remove(); box = null;
       delete sessionStorage.lasPanel; delete root.dataset.panel;
+      own = null; if (who()) voice?.aim(null);   // an agent's page talks to its agent again
       pressed();
       layout(); scrollTo({ top: at, behavior: 'instant' });
     };
     addEventListener('keydown', e => {
-      if (e.key === 'Escape' && taping) { e.preventDefault(); e.stopPropagation(); taping(false); return; }   // the space bar's recording, thrown away
+      if (e.key === 'Escape' && voice?.live()) { e.preventDefault(); e.stopPropagation(); voice.stop(false); return; }   // what is being recorded, thrown away
       if (e.key === 'Escape' && kind && !dock.matches('[data-state=rec]')) { e.stopPropagation(); close(); } }, true);
 
     const frame = (cls, title, top) => {
@@ -387,84 +402,80 @@
     };
 
     // ── writing ──
+    // The message being written, the same on its own sheet and under the conversation. Enter sends it; the space bar
+    // held a moment is the mic (another space, or a click on the mic, sends the sound). `sent`: it left.
+    const composer = ({ dest, touch = () => {}, sent = () => {}, sizes = [44, 34, 27, 21] }) => {
+      const area = el('textarea', { rows: 1, value: draft, placeholder: t('Escribí acá', 'Write here'), ariaLabel: t('Tu mensaje', 'Your message') });
+      const to = el('b', {}), text = el('span', {}), note = el('p', { className: 'note' }, to, text);
+      const hint = voice ? t('Enter envía. Mantené espacio para hablar.', 'Enter sends. Hold space to talk.') : t('Enter envía. Shift + Enter, otra línea.', 'Enter sends. Shift + Enter, a new line.');
+      const go = el('button', { type: 'submit', className: 'go', title: t('Enviar', 'Send'), ariaLabel: t('Enviar', 'Send'), innerHTML: svg('<path d="M12 20V4M5 11l7-7 7 7"/>') });
+      const form = el('form', {}, area, go, note), off = new AbortController();
+      const say = what => { to.textContent = t('Para ', 'To ') + dest() + '. '; text.textContent = what; };
+      const big = () => area.style.setProperty('--big', (n => sizes[n < 24 ? 0 : n < 70 ? 1 : n < 180 ? 2 : 3])(area.value.length) + 'px');
+      const ripple = () => { const b = area.getBoundingClientRect(); touch(b.left + Math.min(b.width, area.value.length * 17 % Math.max(60, b.width)), b.top); };
+      big(); say(hint);
+      area.oninput = () => { draft = area.value; big(); ripple(); };
+      let hold = null, before = null, waves = null;
+      const quiet = () => { clearTimeout(hold); hold = null; };
+      area.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (voice?.live()) voice.stop(true); else form.requestSubmit(); return; }
+        if (!voice || voice.live()) return;
+        if (e.key !== ' ' || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) { quiet(); return; }
+        if (e.repeat) { e.preventDefault(); return; }
+        before = [area.value, area.selectionStart, area.selectionEnd]; quiet();
+        // held: the spaces it wrote are taken back
+        hold = setTimeout(() => { hold = null; area.value = draft = before[0]; area.setSelectionRange(before[1], before[2]); big(); voice.start(dest()); }, LAS_HOLD);
+      });
+      area.addEventListener('keyup', e => { if (e.key === ' ') quiet(); }); area.addEventListener('blur', quiet);
+      document.addEventListener('las:rec', e => {
+        const { on, ok } = e.detail; clearInterval(waves);
+        if (on) { form.dataset.rec = ''; say(t('Te escucho. Espacio envía, Esc lo descarta.', 'Listening. Space sends, Esc throws it away.'));
+          waves = setInterval(() => { const b = area.getBoundingClientRect(); touch(b.left + Math.random() * b.width, b.top); }, 260); return; }
+        delete form.dataset.rec; say(ok === false ? t('No se envió: muy corto, o falló el micrófono.', 'Not sent: too short, or the mic failed.') : hint);
+        if (ok) sent();
+      }, { signal: off.signal });
+      form.onsubmit = async e => {
+        e.preventDefault();
+        const words = area.value.trim(), who = dest(); if (!words) return;
+        area.value = draft = ''; big(); area.focus();
+        try { await api('/agents/send', 'POST', { message: words, to: who, source: 'human', from_agent: who }); say(hint); sent(who); }
+        catch (err) { if (!area.value) { area.value = draft = words; big(); } say(t('No se envió: ', 'Not sent: ') + err.message); }
+      };
+      return { form, area, say: () => say(hint), stop: () => { off.abort(); quiet(); clearInterval(waves); } };
+    };
+
+    // The sheet: the last of what was said with an agent, and your message. Sent, it goes away: what you were looking at
+    // comes back, the agent takes it from there, and the conversation keeps it.
     const write = () => {
-      const people = agents(), target = name || to() || people[0]?.name;
-      if (!target) return;
-      let dest = target;
+      const people = agents();
+      let dest = name || to() || people[0]?.name;
+      if (!dest) return;
       const pick = !name && people.length ? el('select', { ariaLabel: t('Para quién', 'To whom') }, ...people.map(a => el('option', { value: a.name, textContent: a.name }))) : null;
       if (pick) pick.value = dest;
       const cv = frame('write', t('Escribile', 'Write'), el('span', { textContent: pick ? t('Para', 'To') : t('Para ', 'To ') + dest })), my = turn;
       if (pick) box.querySelector('.of').append(pick);
       const ink = () => { const a = people.find(x => x.name === dest); if (a) { box.style.setProperty('--agent', a.color); box.style.setProperty('--on-agent', a.on_color); } };
-      const log = el('div', { className: 'log', ariaLive: 'polite' }), area = el('textarea', { rows: 1, value: draft, placeholder: t('Escribí acá', 'Write here'), ariaLabel: t('Tu mensaje', 'Your message') });
-      const note = el('p', { className: 'note' }), hint = voice ? t('Enter envía. Mantené espacio para hablar. Esc vuelve.', 'Enter sends. Hold space to talk. Esc goes back.') : t('Enter envía. Shift + Enter, otra línea. Esc vuelve.', 'Enter sends. Shift + Enter, a new line. Esc goes back.');
-      const go = el('button', { type: 'submit', className: 'go', title: t('Enviar', 'Send'), ariaLabel: t('Enviar', 'Send'), innerHTML: svg('<path d="M12 20V4M5 11l7-7 7 7"/>') });
-      const form = el('form', {}, area, go, note); note.textContent = hint;
-      box.append(log, form); ink();
-      const picture = art(cv, 'write'); stopArt = picture;
-      const big = () => area.style.setProperty('--big', (n => n < 24 ? 44 : n < 70 ? 34 : n < 180 ? 27 : 21)(area.value.length) + 'px');
-      big();
-      area.oninput = () => { draft = area.value; big(); const b = area.getBoundingClientRect(); picture.touch(b.left + Math.min(b.width, area.value.length * 17 % Math.max(60, b.width)), b.top); };
-      // The space bar held is the mic: it records while it is down and letting go sends the sound, as the dock's mic does.
-      // A tap is a space, as always; what was written stays there.
-      let hold = null, before = null, waves = null;
-      const end = async send => {
-        taping = null; clearInterval(waves); delete form.dataset.rec; note.textContent = send ? t('Enviando…', 'Sending…') : hint;
-        const ok = await voice.stop(send);
-        if (!send) return;
-        note.textContent = ok ? hint : t('No se envió: muy corto, o falló el micrófono.', 'Not sent: too short, or the mic failed.');
-        if (ok) { waiting = Date.now(); shown = ''; look(); }
-      };
-      const begin = () => {
-        hold = null; area.value = draft = before[0]; area.setSelectionRange(before[1], before[2]); big();
-        taping = end; form.dataset.rec = ''; note.textContent = t('Te escucho. Soltá el espacio para enviar, Esc lo descarta.', 'Listening. Let go of space to send, Esc throws it away.');
-        waves = setInterval(() => { const b = area.getBoundingClientRect(); picture.touch(b.left + Math.random() * b.width, b.top); }, 260);
-        voice.start(dest).then(ok => { if (ok === false && taping === end) { taping = null; clearInterval(waves); delete form.dataset.rec; note.textContent = t('No hay permiso para el micrófono.', 'No permission for the microphone.'); } });
-      };
-      const letGo = () => { clearTimeout(hold); hold = null; if (taping === end) end(true); };
-      if (voice) {
-        area.addEventListener('keydown', e => {
-          if (taping === end) { if (e.key !== 'Escape') e.preventDefault(); return; }
-          if (e.key !== ' ' || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) { clearTimeout(hold); hold = null; return; }
-          if (e.repeat) { e.preventDefault(); return; }
-          before = [area.value, area.selectionStart, area.selectionEnd]; clearTimeout(hold); hold = setTimeout(begin, 420);
-        });
-        area.addEventListener('keyup', e => { if (e.key === ' ') letGo(); });
-        area.addEventListener('blur', letGo);
-      }
-      area.onkeydown = e => { if (taping === end) return; if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } };
-
-      let shown = '', waiting = 0, sent = null;
+      const log = el('div', { className: 'log', ariaLive: 'polite' }), picture = art(cv, 'write'); stopArt = picture;
+      const c = composer({ dest: () => dest, touch: (x, y) => picture.touch(x, y), sent: who => { close(); if (who) voice?.tell(t(`Mensaje enviado a ${who}.`, `Message sent to ${who}.`)); } });
+      box.append(log, c.form); ink();
+      let shown = '';
       const look = async () => {
         const m = await api(of(dest) + '/chat?limit=14').catch(() => null);
         if (!m || my !== turn) return;
         const lines = m.messages.filter(x => x.text && (x.kind === 'speak' || x.source === 'human' || x.source === 'agent'));
         const mine = x => x.source === 'human', its = x => x.kind === 'speak';
-        if (waiting && lines.some(x => its(x) && x.ts > waiting)) waiting = 0;
-        if (sent && lines.some(x => mine(x) && x.ts >= sent.ts - 2000 && x.text === sent.text)) sent = null;
-        const sig = dest + lines.map(x => x.id || x.ts).join() + !!waiting + (sent?.ts || '');
+        const sig = dest + lines.map(x => x.id || x.ts).join();
         if (sig === shown) return;
         shown = sig;
         const plain = x => x.kind === 'audio' || x.audio ? 'Audio' + (/\((\d+ s)/.exec(x.text)?.[1] ? ', ' + /\((\d+ s)/.exec(x.text)[1] : '')
           : its(x) ? x.text.replace(/^(Reportando|Reporting): /, '').replace(new RegExp(`\\s${dest.replace(/[^\w\s-]/g, '\\$&')}\\.$`), '') : x.text;
         log.replaceChildren(...lines.map(x => mine(x) ? el('p', { className: 'me', textContent: plain(x) })
-          : el('p', {}, its(x) ? null : el('b', { textContent: x.from === dest ? t('A ', 'To ') + x.to : x.from }), plain(x))),
-          ...(sent ? [el('p', { className: 'me', textContent: sent.text })] : []),
-          ...(waiting ? [el('p', { className: 'doing', textContent: t(`${dest} está en eso…`, `${dest} is on it…`) })] : []));
+          : el('p', {}, its(x) ? null : el('b', { textContent: x.from === dest ? t('A ', 'To ') + x.to : x.from }), plain(x))));
         for (const p of log.children) p.onclick = () => { if (!getSelection().toString()) p.classList.toggle('whole'); };
         log.scrollTop = log.scrollHeight;
       };
-      if (pick) pick.onchange = () => { dest = pick.value; waiting = 0; sent = null; ink(); look(); area.focus(); };
-      form.onsubmit = async e => {
-        e.preventDefault();
-        const text = area.value.trim(); if (!text) return;
-        area.value = draft = ''; big(); area.focus(); note.textContent = hint;
-        sent = { text, ts: Date.now() }; waiting = sent.ts; shown = ''; look();
-        try { await api('/agents/send', 'POST', { message: text, to: dest, source: 'human', from_agent: dest }); }
-        catch (err) { waiting = 0; sent = null; shown = ''; if (!area.value) { area.value = draft = text; big(); } note.textContent = t('No se envió: ', 'Not sent: ') + err.message; }
-        look();
-      };
-      look(); const timer = setInterval(look, 1000); stopLog = () => { clearInterval(timer); clearTimeout(hold); if (taping === end) end(false); };
+      if (pick) pick.onchange = () => { dest = pick.value; aim(dest); ink(); c.say(); look(); c.area.focus(); };
+      look(); const timer = setInterval(look, 1000); stopLog = () => { clearInterval(timer); c.stop(); };
     };
 
     // ── the print behind: the halftone of the covers, here two gears in mesh, or the waves your keys send out ──
@@ -474,7 +485,9 @@
     const talk = async () => {
       const cv = frame('talk', t('La conversación', 'The conversation'), el('span', { textContent: name || t('Todos los agentes', 'Every agent') })), my = turn;
       stopArt = art(cv, 'config');
-      const heads = el('div', { className: 'heads' }), list = el('div', { className: 'talk', ariaLive: 'polite' });
+      // The chips say who is talking, each hung over its column, and who YOU talk to: a press on one points the mic (or
+      // the keyboard, whichever is in the middle of the dock) at it, a short hold starts recording for it.
+      const heads = el('div', { className: 'heads' }), chips = new Map(), list = el('div', { className: 'talk', ariaLive: 'polite' });
       box.append(heads, list);
       const state = await api((location.pathname.startsWith('/device/') ? '/device' : '') + '/society/state').catch(() => ({ agents: [] }));
       if (my !== turn) return;
@@ -482,14 +495,59 @@
       const scope = name ? [name, ...(state.agents || []).filter(a => a.parent === name).map(a => a.name)] : [];
       const HUMAN = '·human';
       const who = m => m.from === 'queue' || m.from === 'speech-queue' ? m.to : m.source === 'human' ? HUMAN : m.from;
-      const cols = [...(name ? [name] : [])];
+      const cols = [...(name ? [name] : [to()].filter(Boolean))];   // who you talk to is always in sight
       const strip = (m, s) => m.kind === 'speak' ? m.text.replace(/^(Reportando|Reporting): /, '').replace(new RegExp(`\\s${s.replace(/[^\w\s-]/g, '\\$&')}\\.$`), '') : m.text;
       let last = null, shown = 0;
+      const chip = c => {
+        const a = ink.get(c), mine = a && !c.includes('@');
+        const stem = el('i', {}), b = el(mine ? 'button' : 'span', { className: 'chip' }, el('span', { className: 'way', innerHTML: MICS + KEYS }), c === HUMAN ? t('Vos', 'You') : c);
+        for (const x of [b, stem]) if (a) { x.style.setProperty('--agent', a.color); x.style.setProperty('--on-agent', a.on_color); }
+        heads.append(stem, b);
+        if (mine) {
+          b.type = 'button'; b.dataset.lift = c; b.title = t(`Clic: hablarle a ${c}. Mantenido: graba.`, `Click: talk to ${c}. Held: records.`);
+          const typing = () => dock.dataset.lead === 'keys' || !voice;
+          lasHold(b, () => {
+            if (voice?.live()) { if (to() === c) voice.stop(true); else voice.aim(c); return; }
+            aim(c); if (typing()) { compose(true); comp?.area.focus(); } else lasArm(dock, true);
+          }, () => { if (!voice || voice.live()) return; aim(c); lasArm(dock, true); voice.start(c); });
+        }
+        return { chip: b, stem };
+      };
+      // who you talk to, marked: with the mic, or with the keyboard; red while it records
+      const mark = () => {
+        const typing = dock.dataset.lead === 'keys' || (!voice && comp), on = typing || 'armed' in dock.dataset || voice?.live();
+        for (const [c, { chip, stem }] of chips) { const it = on && c === to(); chip.classList.toggle('on', !!it); stem.classList.toggle('on', !!it); chip.dataset.way = typing && !voice?.live() ? 'keys' : 'mic'; chip.toggleAttribute('data-rec', !!(it && voice?.live())); if (chip.type) chip.setAttribute('aria-pressed', String(!!it)); }
+        if (comp) { const a = ink.get(to()); if (a) { comp.form.style.setProperty('--agent', a.color); comp.form.style.setProperty('--on-agent', a.on_color); } if (!voice?.live()) comp.say(); }
+      };
+      // with the keyboard in the middle, the message is written right here, under the conversation
+      let comp = null;
+      const compose = on => {
+        if (!!on === !!comp) return;
+        const end = list.scrollTop + list.clientHeight >= list.scrollHeight - 40;
+        if (on) { comp = composer({ dest: to, sizes: [26, 24, 21, 18], sent: () => { list.scrollTop = list.scrollHeight; look(); } }); box.append(comp.form); comp.area.focus(); }
+        else { comp.stop(); comp.form.remove(); comp = null; }
+        if (end) list.scrollTop = list.scrollHeight;
+        mark();
+      };
+      sheet = compose;
+      const off = new AbortController(), on = { signal: off.signal };
+      for (const e of ['las:aim', 'las:rec']) document.addEventListener(e, () => { mark(); if (e === 'las:rec') look(); }, on);
       const place = () => {
         const n = Math.max(cols.length, 1);
-        list.style.setProperty('--n', n); heads.style.setProperty('--n', n);
-        heads.replaceChildren(...cols.map((c, i) => { const a = ink.get(c); const h = el('span', { textContent: c === HUMAN ? t('Vos', 'You') : c }); if (a && !c.includes('@')) h.dataset.lift = c;
-          h.style.setProperty('--c', ((i + .5) / n * 100) + '%'); if (a) { h.style.setProperty('--agent', a.color); h.style.setProperty('--on-agent', a.on_color); } return h; }));
+        list.style.setProperty('--n', n);
+        for (const c of cols) if (!chips.has(c)) chips.set(c, chip(c));
+        // Whole names: each chip as near its column as it fits, on the first line with room, its stem down to the column.
+        const W = heads.clientWidth, ends = [], put = [], ROW = 42;
+        heads.classList.remove('tight');
+        const fit = () => { ends.length = put.length = 0; cols.forEach((c, i) => {
+          const el = chips.get(c).chip, w = el.offsetWidth, mid = (i + .5) / n * W, x = Math.max(0, Math.min(mid - w / 2, W - w));
+          let r = ends.findIndex(e => x >= e + 6); if (r < 0) r = ends.length;
+          ends[r] = x + w; put.push([c, x, mid, r]);
+        }); };
+        fit(); if (ends.length > 4) { heads.classList.add('tight'); fit(); }
+        const rows = Math.max(1, ends.length);
+        heads.style.height = rows * ROW + 10 + 'px';
+        for (const [c, x, mid, r] of put) { const { chip, stem } = chips.get(c); chip.style.left = x + 'px'; chip.style.bottom = 10 + r * ROW + 'px'; chip.style.zIndex = 10 - r; stem.style.left = mid + 'px'; stem.style.height = 12 + r * ROW + 'px'; }
         for (const b of list.children) b.style.setProperty('--c', ((cols.indexOf(b.dataset.who) + .5) / n * 100) + '%');
       };
       const look = async () => {
@@ -505,7 +563,7 @@
           const s = who(m); if (!cols.includes(s)) cols.push(s);
           const a = ink.get(s) || ink.get(String(s).split('@')[0]);
           const bubble = el('p', { className: 'bubble' + (s === HUMAN ? ' human' : '') },
-            el('b', { textContent: (s === HUMAN ? t('Vos', 'You') : s) + (m.from !== 'queue' && m.from !== 'speech-queue' && m.to && m.to !== s && !(s === HUMAN) ? ' → ' + m.to : '') }),
+            el('b', { textContent: (s === HUMAN ? t('Vos', 'You') : s) + (m.from !== 'queue' && m.from !== 'speech-queue' && m.to && m.to !== s ? ' → ' + m.to : '') }),
             el('span', { textContent: m.kind === 'audio' || m.audio ? '🎙 ' + t('Audio', 'Audio') : strip(m, s) }),
             el('time', { textContent: new Date(m.ts).toLocaleTimeString(es ? 'es' : 'en', { hour: '2-digit', minute: '2-digit' }) }));
           bubble.dataset.who = s;
@@ -522,9 +580,13 @@
         }
         while (list.children.length > 400) list.firstChild.remove();
         place();
+        mark();
         if (stick || shown === fresh.length) list.scrollTop = list.scrollHeight;
       };
-      await look(); const timer = setInterval(look, 3000); stopLog = () => clearInterval(timer);
+      let wide = 0; const ro = new ResizeObserver(() => { if (cols.length && heads.clientWidth !== wide) { wide = heads.clientWidth; place(); } }); ro.observe(heads);
+      let timer = null; stopLog = () => { clearInterval(timer); off.abort(); ro.disconnect(); comp?.stop(); sheet = null; };
+      compose(dock.dataset.lead === 'keys');
+      await look(); if (my === turn) timer = setInterval(look, 3000);
     };
 
     // ── terminals. An agent's: the ones it has open, one more, and what opens by itself (docs/adr/0013). LAS's, from its

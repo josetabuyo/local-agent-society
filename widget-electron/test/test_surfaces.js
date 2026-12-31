@@ -274,3 +274,35 @@ test('one press waits a moment, two never leave the panel open', async () => {
   assert.deepEqual(await run([[1, 60], [2, 300]]), ['two']);
   assert.deepEqual(await run([[1, 300], [2, 300]]), ['one', 'one', 'two'], 'a slow double takes the panel back');
 });
+
+test('a stereo mic that only gives zeros is opened again as one channel, and that is remembered', async () => {
+  const code = page.slice(page.indexOf('const lasOpenMic'), page.indexOf('  // A take of nothing but zeros'));
+  const run = async (sound, store) => {
+    const asked = [];
+    const mediaDevices = { getUserMedia: async ({ audio }) => { const one = audio.channelCount.exact === 1; asked.push(one ? 1 : 2);
+      const track = { getSettings: () => ({ channelCount: one ? 1 : 2, deviceId: 'm' }), stop() {} }; return { getAudioTracks: () => [track], getTracks: () => [track] }; } };
+    class Ctx { createAnalyser() { return { fftSize: 8, getFloatTimeDomainData: (d) => { d[3] = sound; } }; } createMediaStreamSource() { return { connect() {} }; } close() { return Promise.resolve(); } }
+    const open = new Function('navigator', 'localStorage', 'AudioContext', 'setTimeout', `${code} return lasOpenMic`)({ mediaDevices }, store, Ctx, (f) => f());
+    await open();
+    return asked;
+  };
+  const dead = {}, good = {};
+  assert.deepEqual(await run(0, dead), [2, 1]);
+  assert.equal(dead['las-mic:m'], 'mono');
+  assert.deepEqual(await run(0.01, good), [2]);
+  assert.equal(good['las-mic:m'], 'stereo');
+});
+
+test('a press chooses, a short hold acts once, and the click that ends the hold is not a press', async () => {
+  const code = page.slice(page.indexOf('const LAS_HOLD'), page.indexOf('const lasArm'));
+  const on = {}, did = [];
+  const lasHold = new Function('document', 'CustomEvent', `${code} return lasHold`)({ dispatchEvent() {} }, class {});
+  lasHold({ addEventListener: (k, f) => { on[k] = f; } }, () => did.push('tap'), () => did.push('hold'));
+  const at = { button: 0, clientX: 0, clientY: 0 };
+  on.pointerdown(at); on.pointerup(); on.click();
+  assert.deepEqual(did, ['tap']);
+  on.pointerdown(at); await new Promise((r) => setTimeout(r, 380)); on.pointerup(); on.click();
+  assert.deepEqual(did, ['tap', 'hold']);
+  on.pointerdown(at); on.pointermove({ clientX: 30, clientY: 0 }); await new Promise((r) => setTimeout(r, 380));
+  assert.deepEqual(did, ['tap', 'hold'], 'carried: not a hold');
+});

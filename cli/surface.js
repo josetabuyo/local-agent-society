@@ -107,13 +107,17 @@
     const els = [dock.querySelector('.mic'), dock.querySelector('.keys')].filter(Boolean), before = els.map(e => e.getBoundingClientRect());
     if (lead) dock.dataset.lead = lead; else delete dock.dataset.lead;
     if (!toggle) return;
+    document.dispatchEvent(new CustomEvent('las:lead'));
     try { if (lead) localStorage[key] = lead; else delete localStorage[key]; } catch {}
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     els.forEach((e, i) => {
       const a = before[i], b = e.getBoundingClientRect();
       if (!a.width || !b.width) return;
-      e.animate([{ transformOrigin: 'top left', transform: `translate(${a.left - b.left}px, ${a.top - b.top}px) scale(${a.width / b.width}, ${a.height / b.height})` },
-                 { transformOrigin: 'top left', transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+      // they go round each other, each on its own arc, one growing while the other shrinks
+      const dx = a.left + a.width / 2 - b.left - b.width / 2, dy = a.top + a.height / 2 - b.top - b.height / 2, k = a.width / b.width, bow = .42;
+      e.animate([{ transform: `translate(${dx}px, ${dy}px) scale(${k})`, easing: 'cubic-bezier(.4, 0, .7, .6)' },
+                 { transform: `translate(${dx / 2 - dy * bow}px, ${dy / 2 + dx * bow}px) scale(${(k + 1) / 2})`, easing: 'cubic-bezier(.3, .4, .2, 1)', offset: .42 },
+                 { transform: 'scale(1.07)', offset: .82 }, { transform: 'none' }], { duration: 560 });
     });
   };
   // The keyboard carried onto the mic swaps them too.
@@ -155,6 +159,7 @@
       const chip = e.target.closest?.('a[data-open]:not(.open), [data-lift]'), t = (chip && tileAt(chip)) || tileAt(e.target);
       if (t) from = { ...t, x: e.clientX, y: e.clientY, home: t.el.getBoundingClientRect(), id: e.pointerId };
     }, true);
+    document.addEventListener('las:held', () => { if (!moved) from = null; });   // held still: it talks, it isn't carried
     const end = (e, drop) => {
       const f = from; from = null;
       if (!f || !moved) return;
@@ -189,6 +194,53 @@
   };
   // Go to an agent's window, wherever it is, as a click on its notification does.
   const lasGo = (shell, name) => shell?.go ? shell.go(name) : fetch(`/agents/${encodeURIComponent(name)}/page-widget?focus=1`, { method: 'POST' });
+  // The mic, raw: stereo when it is. Some Macs say "two channels" for their one built-in mic and then hand over pure
+  // zeros (uy-mac, 2026-12-31: every take silent), so a stereo mic proves it sounds once; if it doesn't, it is opened
+  // as one channel, and that is remembered for that mic.
+  const lasOpenMic = async () => {
+    const key = id => 'las-mic:' + id, known = id => { try { return localStorage[key(id)]; } catch { return ''; } }, keep = (id, v) => { try { localStorage[key(id)] = v; } catch {} };
+    const get = n => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: n, sampleRate: { ideal: 48000 }, sampleSize: { ideal: 24 } } });
+    const stream = await get({ ideal: 2 }), { channelCount = 1, deviceId = '' } = stream.getAudioTracks()[0].getSettings(), was = known(deviceId);
+    if (channelCount < 2 || was === 'stereo') return stream;
+    if (was !== 'mono') {
+      const ctx = new AudioContext(), ear = ctx.createAnalyser(), data = new Float32Array(ear.fftSize);
+      ctx.createMediaStreamSource(stream).connect(ear);
+      let heard = false;
+      for (let i = 0; i < 12 && !heard; i++) { await new Promise(r => setTimeout(r, 40)); ear.getFloatTimeDomainData(data); heard = data.some(v => v !== 0); }
+      ctx.close().catch(() => {});
+      if (heard) { keep(deviceId, 'stereo'); return stream; }
+      keep(deviceId, 'mono');
+    }
+    stream.getTracks().forEach(t => t.stop());
+    return get({ exact: 1 }).catch(() => get(1));
+  };
+  // A take of nothing but zeros is never sent; that mic is tried again as one channel.
+  const lasSilent = r => { if (r.chunks.some(c => c.some(v => v !== 0))) return false; try { const id = r.stream?.getAudioTracks()[0].getSettings().deviceId || ''; if (r.channels > 1) localStorage['las-mic:' + id] = 'mono'; } catch {} return true; };
+  // Talking is one gesture everywhere: a press chooses (the mic, or an agent's chip), a short hold starts recording, and
+  // it goes on until another press or the space bar sends it; Esc throws it away. The space bar held is the mic too,
+  // once the mic is chosen (`data-armed` on the dock). `voice`: the page's mic { start(name), stop(send), live(), aim(name), target() }.
+  const LAS_HOLD = 330;
+  const lasHold = (el, tap, hold) => {
+    let timer = null, from = null, did = false;
+    const off = () => { clearTimeout(timer); timer = null; };
+    el.addEventListener('pointerdown', e => { if (e.button) return; did = false; from = [e.clientX, e.clientY]; off(); timer = setTimeout(() => { timer = null; did = true; document.dispatchEvent(new CustomEvent('las:held')); hold(); }, LAS_HOLD); });
+    el.addEventListener('pointermove', e => { if (timer && Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 8) off(); });
+    for (const k of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(k, off);
+    el.addEventListener('click', () => { if (did) did = false; else tap(); });
+  };
+  const lasArm = (dock, on) => { if (on) dock.dataset.armed = ''; else delete dock.dataset.armed; document.dispatchEvent(new CustomEvent('las:aim')); };
+  const lasSpace = (dock, voice) => {
+    let timer = null, eat = false;
+    const field = e => e.target.closest?.('input, textarea, select, [contenteditable]');
+    addEventListener('keydown', e => {
+      if (e.key !== ' ' || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) { clearTimeout(timer); timer = null; return; }
+      if (voice.live()) { e.preventDefault(); e.stopPropagation(); eat = true; if (!e.repeat) voice.stop(true); return; }
+      if (!('armed' in dock.dataset) || field(e)) return;
+      e.preventDefault(); e.stopPropagation(); eat = true;
+      if (!e.repeat) { clearTimeout(timer); timer = setTimeout(() => { timer = null; voice.start(voice.target()); }, LAS_HOLD); }
+    }, true);
+    addEventListener('keyup', e => { if (e.key !== ' ') return; clearTimeout(timer); timer = null; if (eat) { eat = false; e.preventDefault(); e.stopPropagation(); } }, true);
+  };
   // One press and two on the same button, without making one press wait long: `one` runs after a moment; a slow
   // second press takes it back (it is a switch) before `two`.
   const lasPresses = (el, one, two) => {

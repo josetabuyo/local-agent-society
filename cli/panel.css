@@ -128,8 +128,27 @@ html[data-panel] .dock .float { display: none; }
 /* the conversation: a column per speaker, each bubble centred on its speaker's column, in its color; they may
    overlap their neighbours (a bubble is wider than its column) — the centre says who it is */
 .las-panel.talk { display: flex; flex-direction: column; }
-.las-panel.talk .heads { --n: 1; position: relative; height: 34px; margin: 0 20px; border-bottom: 3px solid currentColor; flex: none; }
-.las-panel.talk .heads span { position: absolute; left: var(--c); bottom: 6px; transform: translateX(-50%); max-width: calc(100% / var(--n) - 4px); overflow: hidden; text-overflow: ellipsis; font: 800 15px/1 var(--display); white-space: nowrap; padding: 5px 8px; background: var(--agent); color: var(--on-agent); }
+.las-panel.talk .heads { position: relative; height: 52px; margin: 0 20px; border-bottom: 3px solid currentColor; flex: none; }
+.las-panel.talk .heads i { position: absolute; bottom: 0; width: 3px; margin-left: -1.5px; background: var(--agent, currentColor); }
+.las-panel.talk .heads .chip { all: unset; box-sizing: border-box; position: absolute; display: flex; align-items: center; height: 36px; max-width: 260px; padding: 0 14px; border-radius: 18px; white-space: nowrap;
+  background: var(--agent); color: var(--on-agent); box-shadow: 0 0 0 1.5px color-mix(in srgb, #fff 50%, transparent); font: 800 16px/1 var(--display); letter-spacing: -.01em; transition: box-shadow .16s, transform .16s; }
+.las-panel.talk .heads.tight .chip { display: block; line-height: 36px; max-width: 122px; overflow: hidden; text-overflow: ellipsis; }
+.las-panel.talk .heads button.chip { cursor: pointer; user-select: none; -webkit-user-select: none; touch-action: none; }
+.las-panel.talk .heads button.chip:hover { transform: translateY(-2px); }
+.las-panel.talk .heads .chip:focus-visible { outline: 3px solid currentColor; outline-offset: 5px; }
+/* the one you talk to: ringed, with what you talk to it with riding on its corner (nothing beside it moves) */
+.las-panel.talk .heads .chip.on { overflow: visible; box-shadow: 0 0 0 3px var(--agent), 0 0 0 6px #fff; z-index: 20 !important; }
+.las-panel.talk .heads .way { display: none; position: absolute; left: -11px; top: -11px; width: 28px; height: 28px; place-items: center; border-radius: 50%; background: #fff; color: #14162e; }
+.las-panel.talk .heads .chip.on .way { display: grid; }
+.las-panel.talk .heads .way svg { grid-area: 1 / 1; width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.las-panel.talk .heads .way svg.m { fill: currentColor; stroke: none; }
+.las-panel.talk .heads .chip:not([data-way=keys]) .way svg:not(.m), .las-panel.talk .heads .chip[data-way=keys] .way svg.m { display: none; }
+.las-panel.talk .heads .chip[data-rec] { box-shadow: 0 0 0 3px var(--agent), 0 0 0 7px #e5484d; animation: las-rec 1s ease-in-out infinite alternate; }
+.las-panel.talk .heads .chip[data-rec] .way { background: #c62a2f; color: #fff; }
+@keyframes las-rec { to { box-shadow: 0 0 0 3px var(--agent), 0 0 0 11px #e5484d66; } }
+@media (prefers-reduced-motion: reduce) { .las-panel.talk .heads .chip { transition: none; animation: none !important; } }
+.las-panel.talk form { background: var(--agent); color: var(--on-agent); flex: none; padding: 12px 20px 14px; }
+.las-panel form .note b { font-weight: 850; }
 .las-panel.talk .talk { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 14px 20px 28px; display: flex; flex-direction: column; gap: 10px; scrollbar-width: thin; }
 .las-panel.talk .bubble { --w: clamp(220px, calc(160% / var(--n)), 520px); position: relative; width: var(--w); margin: 0;
   margin-left: clamp(0px, calc(var(--c) - var(--w) / 2), calc(100% - var(--w))); padding: 10px 13px 9px; background: var(--agent); color: var(--on-agent);
@@ -154,3 +173,4 @@ html[data-panel] .dock .float { display: none; }
 .las-panel form[data-rec] { background: var(--on-agent); color: var(--agent); }
 .las-panel form[data-rec] .note { font-weight: 800; }
 .las-panel form[data-rec] .go { visibility: hidden; }
+.las-panel form textarea:focus-visible { outline: none; }

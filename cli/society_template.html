@@ -337,10 +337,11 @@ html[data-size=icon] .talking { display: none; }
     page: 'Su página', noPageBig: 'Todavía no tiene página.',
     noPageHow: 'Pedile que te explique algo en profundidad: lo arma en su página, una tarjeta por tema.',
     making: 'Haciendo su página…',
-    hold: n => `Mantené apretado para hablarle a ${n}`, openAgent: n => `Abrir ${n}`, listening: n => `Escuchando para ${n}`,
+    armed: n => `Para ${n}. Mantené el micrófono o la barra de espacio y hablá.`,
+    hold: n => `Mantené un momento para hablarle a ${n}; otro clic envía`, openAgent: n => `Abrir ${n}`, listening: n => `${n} te escucha. Clic o espacio envía, Esc lo descarta.`,
     sending: n => `Enviando a ${n}…`, sent: n => `Audio enviado a ${n}. Lo escucha y te contesta.`, short: 'Muy corto: no se envió nada.',
-    handsFree: n => `Manos libres para ${n}: tocá de nuevo para enviar.`, cancelled: 'Cancelado.', fail: 'No se pudo enviar: ',
-    noMic: 'El navegador no dio el micrófono. Permitilo en el candado de la barra de direcciones.', noWidget: 'No se pudo abrir su widget: ¿está abierta la app de LAS?',
+    cancelled: 'Cancelado.', fail: 'No se pudo enviar: ',
+    noMic: 'El navegador no dio el micrófono. Permitilo en el candado de la barra de direcciones.', silent: 'El micrófono no dio sonido: no se envió nada. Probá de nuevo.', noWidget: 'No se pudo abrir su widget: ¿está abierta la app de LAS?',
     empty: 'Todavía no hay agentes en esta Mac. Creá uno con las agent new.', idle: 'en reposo', away: 'en otra máquina',
     focusNote: t => `Tocá #${t} de nuevo para ver a todos.`,
     person: 'la persona', personOf: e => `La persona en ${e}: el audio suena allá, tal cual lo grabaste`,
@@ -360,10 +361,11 @@ html[data-size=icon] .talking { display: none; }
     page: 'Its page', noPageBig: 'No page yet.',
     noPageHow: 'Ask it to explain something in depth: it builds it on its page, one card per subject.',
     making: 'Making its page…',
-    hold: n => `Hold to talk to ${n}`, openAgent: n => `Open ${n}`, listening: n => `Listening for ${n}`,
+    armed: n => `To ${n}. Hold the mic or the space bar and talk.`,
+    hold: n => `Hold a moment to talk to ${n}; another click sends`, openAgent: n => `Open ${n}`, listening: n => `${n} is listening. A click or space sends, Esc throws it away.`,
     sending: n => `Sending to ${n}…`, sent: n => `Audio sent to ${n}. It listens and answers.`, short: 'Too short: nothing sent.',
-    handsFree: n => `Hands-free for ${n}: tap again to send.`, cancelled: 'Cancelled.', fail: 'Could not send: ',
-    noMic: 'The browser gave no microphone. Allow it from the lock in the address bar.', noWidget: 'Its widget could not be opened: is the LAS app running?',
+    cancelled: 'Cancelled.', fail: 'Could not send: ',
+    noMic: 'The browser gave no microphone. Allow it from the lock in the address bar.', silent: 'The mic gave no sound: nothing sent. Try again.', noWidget: 'Its widget could not be opened: is the LAS app running?',
     empty: 'No agents on this Mac yet. Make one with las agent new.', idle: 'idle', away: 'on another machine',
     focusNote: t => `Tap #${t} again to see everyone.`,
     person: 'the person', personOf: e => `The person at ${e}: the recording plays there, as you recorded it`,
@@ -404,7 +406,7 @@ html[data-size=icon] .talking { display: none; }
 
   document.title = T.title;
 
-  let S = { agents: [], topics: [], env: null }, byName = new Map(), etag = '', current = null;
+  let S = { agents: [], topics: [], env: null }, byName = new Map(), etag = '', current = null, aimed = null;
   const remoteBy = new Map();   // agents on other computers, as drop targets for the mic (Agent@env → {name, color, remote})
   const kidsOf = name => S.agents.filter(a => a.parent === name);
   const isWorking = a => a.sessions.length > 0;
@@ -437,13 +439,14 @@ html[data-size=icon] .talking { display: none; }
   const oneMic = make('div', { className: 'onemic dock' });
   const oneBtn = oneMic.appendChild(make('button', { type: 'button', className: 'mic', innerHTML: MIC }));
   const oneTo = oneMic.appendChild(make('span', { className: 'to' }));
-  const micTarget = () => byName.get(current) || byName.get(S.mic_agent) || S.agents.find(isWorking) || S.agents[0] || null;
+  const micTarget = () => byName.get(aimed) || byName.get(current) || byName.get(S.mic_agent) || S.agents.find(isWorking) || S.agents[0] || null;
   const syncMic = () => {
     const a = micTarget();
     oneBtn.hidden = !canTalk || !a;
     if (!a) return;
     // released: the mic goes back to white, its ink taken off (an inline --agent would beat .dock:not(.live))
-    if (!rec) { oneMic.classList.remove('live'); oneMic.style.removeProperty('--agent'); oneMic.style.removeProperty('--on-agent'); }
+    if (!rec && 'armed' in oneMic.dataset) { inked(oneMic, a); oneMic.classList.add('live'); }   // chosen: in its agent's ink, with its name
+    else if (!rec) { oneMic.classList.remove('live'); oneMic.style.removeProperty('--agent'); oneMic.style.removeProperty('--on-agent'); }
     oneBtn.dataset.agent = a.name;
     oneBtn.title = T.hold(a.name); oneBtn.setAttribute('aria-label', T.hold(a.name));
     oneTo.textContent = a.name;
@@ -796,8 +799,8 @@ html[data-size=icon] .talking { display: none; }
   const upTo = name => { if (!topBar) return; const p = name && byName.get(name)?.parent;
     topBar.up(name ? () => up() : null, name ? (es ? 'Subir a ' : 'Up to ') + (p || (es ? 'LAS: todos los agentes' : 'LAS: every agent')) : ''); };
   if (topBar) backBtn.hidden = true;
-  const enter = name => { current = name; upTo(name); zoom.scrollTop = 0; renderAgent(name, true); zoom.hidden = false; root.classList.add('zoomed'); tell('las-society-open', name); syncMic(); };
-  const leave = () => { current = null; upTo(null); zoom.hidden = true; root.classList.remove('zoomed'); tell('las-society-open', null); renderSociety(); syncMic(); };
+  const enter = name => { current = name; aimed = null; upTo(name); zoom.scrollTop = 0; renderAgent(name, true); zoom.hidden = false; root.classList.add('zoomed'); tell('las-society-open', name); syncMic(); };
+  const leave = () => { current = null; aimed = null; upTo(null); zoom.hidden = true; root.classList.remove('zoomed'); tell('las-society-open', null); renderSociety(); syncMic(); };
 
   // Two stable levels and nothing between: a zoom IN grows the card (or chip) into the next level's header;
   // a zoom OUT shrinks the header back into the card it came from. Any other jump just cuts.
@@ -847,13 +850,13 @@ html[data-size=icon] .talking { display: none; }
     if (o && !e.target.closest('.mic')) { e.preventDefault(); go(o.dataset.open); }
   });
 
-  // ── the mic: hold to talk, release to send; a short tap is hands-free (tap again to send). Raw, the mic's own
+  // ── the mic: a press chooses it, a short hold starts recording, another press or the space bar sends. Raw, the mic's own
   // rate, sent whole as a 24-bit WAV to /agents/{name}/voice — the same path as the agent page's mic; the agent
   // gets an audio message (LAS never transcribes). ──
   const talking = make('div', { className: 'talking' }); talking.hidden = true; talking.setAttribute('aria-live', 'polite');
   const talkWire = svgEl('svg', { class: 'talkwire', 'aria-hidden': 'true' }); talkWire.style.display = 'none';
   document.body.append(talkWire, talking, oneMic);
-  let rec = null, downAt = 0, handsFree = false, sayTimer;
+  let rec = null, handsFree = false, sayTimer;
   const say = (a, text, state, ms) => {
     inked(talking, a); talking.dataset.state = state; talking.textContent = text; talking.hidden = false;
     clearTimeout(sayTimer); if (ms) sayTimer = setTimeout(() => { talking.hidden = true; talkWire.style.display = 'none'; }, ms);
@@ -894,16 +897,17 @@ html[data-size=icon] .talking { display: none; }
     }
     return new Blob([buf], { type: 'audio/wav' });
   };
+  const told = (on, ok) => document.dispatchEvent(new CustomEvent('las:rec', { detail: { on, ok } }));   // the panels follow it (cli/panel.js)
   const start = async (agent, button) => {
     if (rec) return;
-    rec = { agent, button, chunks: [], t0: performance.now() };
-    if (!current) { const c = $(`.card[data-name="${CSS.escape(agent.name)}"]`, society); if (c && !onScreen(c)) c.scrollIntoView({ behavior: still() ? 'auto' : 'smooth', block: 'center' }); }
+    rec = { agent, button, chunks: [], t0: performance.now() }; told(true);
+    if (!current && !root.dataset.panel) { const c = $(`.card[data-name="${CSS.escape(agent.name)}"]`, society); if (c && !onScreen(c)) c.scrollIntoView({ behavior: still() ? 'auto' : 'smooth', block: 'center' }); }
     button.classList.add('rec');
     if (button === oneBtn) { inked(oneMic, agent); oneTo.textContent = agent.name; oneMic.classList.add('live'); }
     say(agent, T.listening(agent.name), 'rec');
     requestAnimationFrame(drawTalkWire);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: { ideal: 2 }, sampleRate: { ideal: 48000 } } });
+      const stream = await lasOpenMic();
       if (!rec) { stream.getTracks().forEach(t => t.stop()); return; }
       const set = stream.getAudioTracks()[0].getSettings(), channels = Math.max(1, Math.min(2, set.channelCount || 1));
       const ctx = new AudioContext(set.sampleRate ? { sampleRate: set.sampleRate } : undefined);
@@ -917,7 +921,7 @@ html[data-size=icon] .talking { display: none; }
         rec.chunks.push(out);
         rec.button.style.setProperty('--level', Math.min(1, peak * 3).toFixed(2));
         if (rec.about) return;   // it says what letting go here does
-        say(rec.agent, (handsFree ? T.handsFree(rec.agent.name) + ' ' : T.listening(rec.agent.name) + ' ') + clock((performance.now() - rec.t0) / 1000), 'rec');
+        say(rec.agent, clock((performance.now() - rec.t0) / 1000) + ' · ' + T.listening(rec.agent.name), 'rec');
       };
       src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
       // beside the raw take, a small Opus one: the only kind that fits in a message to another computer
@@ -931,7 +935,7 @@ html[data-size=icon] .talking { display: none; }
       Object.assign(rec, { stream, ctx, proc, channels, rate: ctx.sampleRate, small });
     } catch {
       button.classList.remove('rec'); rec = null; talkWire.style.display = 'none'; syncMic();
-      say(agent, T.noMic, 'idle', 8000);
+      say(agent, T.noMic, 'idle', 8000); told(false, false);
       return false;
     }
   };
@@ -944,7 +948,8 @@ html[data-size=icon] .talking { display: none; }
     r.stream?.getTracks().forEach(t => t.stop());
     try { r.proc?.disconnect(); r.ctx?.close(); } catch {}
     const secs = (performance.now() - r.t0) / 1000;
-    if (!send || !r.chunks.length || secs < .4) { talkWire.style.display = 'none'; say(r.agent, send ? T.short : T.cancelled, 'idle', 2500); return false; }
+    if (send && secs >= .4 && r.chunks.length && lasSilent(r)) { talkWire.style.display = 'none'; say(r.agent, T.silent, 'idle', 8000); told(false, false); return false; }
+    if (!send || !r.chunks.length || secs < .4) { talkWire.style.display = 'none'; say(r.agent, send ? T.short : T.cancelled, 'idle', 2500); told(false, send ? false : null); return false; }
     say(r.agent, T.sending(r.agent.name), 'send');
     let ok = false;
     try {
@@ -964,7 +969,7 @@ html[data-size=icon] .talking { display: none; }
       say(r.agent, T.fail + err.message, 'idle', 8000);
     }
     setTimeout(() => { if (!rec) talkWire.style.display = 'none'; }, 1200);
-    return ok;
+    told(false, ok); return ok;
   };
   // What the open agent's page has under a point of this one (cli/page_template.html lasAbout); no point: unmark it.
   const aboutIn = (x, y) => {
@@ -975,18 +980,33 @@ html[data-size=icon] .talking { display: none; }
   };
   // Bound once per document: this page's, and the floating panel's (Document Picture-in-Picture) when it opens.
   const bindMic = (doc, win) => {
+    let holdTimer = null, from = null, ending = false;
     doc.addEventListener('pointerdown', e => {
-      const m = e.target.closest('.mic'); if (!m) return;
+      const m = e.target.closest('.mic'); if (!m || e.button) return;
       e.preventDefault(); e.stopPropagation(); m.setPointerCapture?.(e.pointerId);
-      if (handsFree) return;
+      if (rec) { ending = true; return; }
       const a = byName.get(m.dataset.agent); if (!a) return;
-      downAt = performance.now(); start(a, m);
+      from = [e.clientX, e.clientY, a, m];
+      holdTimer = setTimeout(() => { holdTimer = null; start(a, m); }, LAS_HOLD);
+    });
+    doc.addEventListener('pointermove', e => {   // carried right away: it is listening from the start
+      if (!holdTimer || Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 14) return;
+      clearTimeout(holdTimer); holdTimer = null; start(from[2], from[3]);
     });
     doc.addEventListener('pointerup', e => {
-      if (!rec || !e.target.closest('.mic')) return;
-      if (handsFree) { stop(); return; }
-      if (!rec.carried && performance.now() - downAt < 300) { handsFree = true; say(rec.agent, T.handsFree(rec.agent.name), 'rec'); return; }
-      stop();
+      if (!e.target.closest('.mic')) return;
+      if (ending) { ending = false; stop(); return; }
+      if (holdTimer) {   // a press: the mic is chosen (it takes the middle if the keyboard was there), or put down
+        clearTimeout(holdTimer); holdTimer = null;
+        const swap = oneMic.dataset.lead === 'keys';
+        if (swap) lead();
+        lasArm(oneMic, swap || !('armed' in oneMic.dataset));
+        if ('armed' in oneMic.dataset) say(from[2], T.armed(from[2].name), 'idle', 5000); else talking.hidden = true;
+        return;
+      }
+      if (!rec) return;
+      if (rec.carried) { stop(); return; }
+      handsFree = true;   // it goes on without the hand
     });
     // Holding the mic, drag onto another agent (its card, its chip, its index line): the cable and the dictation
     // move to it; let go there and it goes to that agent. Inside an agent's view it is dropped on its page: a card's target, a block, a row.
@@ -999,11 +1019,12 @@ html[data-size=icon] .talking { display: none; }
         if (rec.about) say(rec.agent, T.aboutThis, 'rec');
         return;
       }
-      const hit = doc.elementsFromPoint(e.clientX, e.clientY).find(el => el.closest?.('.kid[data-name], .card[data-name], .kid[data-open], .tile[data-name]'));
-      const el = hit?.closest('.kid[data-name], .card[data-name], .kid[data-open], .tile[data-name]');
-      const n = el && (el.dataset.name || el.dataset.open), a = n && (byName.get(n) || remoteBy.get(n));
+      // with a panel open, only what it shows: the chips of the conversation, not the cards under it
+      const DROP = root.dataset.panel ? '.las-panel [data-lift]' : '.kid[data-name], .card[data-name], .kid[data-open], .tile[data-name]';
+      const el = doc.elementsFromPoint(e.clientX, e.clientY).find(el => el.closest?.(DROP))?.closest(DROP);
+      const n = el && (el.dataset.lift || el.dataset.name || el.dataset.open), a = n && (byName.get(n) || remoteBy.get(n));
       if (!a || a === rec.agent) return;
-      rec.agent = a; inked(oneMic, a); oneTo.textContent = a.name;
+      rec.agent = a; rec.carried = true; inked(oneMic, a); oneTo.textContent = a.name;
       say(a, T.listening(a.name) + ' ' + clock((performance.now() - rec.t0) / 1000), 'rec');
     });
     doc.addEventListener('pointercancel', e => { if (rec && e.target.closest('.mic')) stop(false); });
@@ -1011,6 +1032,13 @@ html[data-size=icon] .talking { display: none; }
     win.addEventListener('keydown', e => { if (e.key === 'Escape' && rec) stop(false); });
   };
   bindMic(document, window);
+  // This mic for the panels: the sheet's space bar and the chips of the conversation, which say who it talks to.
+  const lead = () => lasLead(oneMic, '~las', true);
+  const hand = { start: n => { if (n) hand.aim(n); const a = micTarget(); return a ? start(a, oneBtn) : Promise.resolve(false); }, stop, live: () => !!rec, target: () => micTarget()?.name,
+    tell: text => { const a = micTarget(); if (a) say(a, text, 'idle', 4000); },
+    aim: n => { aimed = byName.has(n) ? n : null; const a = micTarget(); if (rec && a) { rec.agent = a; inked(oneMic, a); oneTo.textContent = a.name; } else if (a && n && 'armed' in oneMic.dataset) say(a, T.armed(a.name), 'idle', 4000); document.dispatchEvent(new CustomEvent('las:aim')); } };
+  document.addEventListener('las:aim', () => syncMic());
+  if (canTalk && !device) lasSpace(oneMic, hand);
   // An agent's tile carried off this page: its widget, where it is let go. Not in the phone app.
   if (!device) lasLift({ shell, knows: n => byName.has(n), color: n => byName.get(n), fail: n => say(byName.get(n), T.noWidget, 'idle', 6000) });
 
@@ -1090,7 +1118,7 @@ html[data-size=icon] .talking { display: none; }
   }
 
   // ── the wheel and the keyboard (cli/panel.js): every agent, or the one you are inside ──
-  const panel = () => { if (!device && /^https?:$/.test(location.protocol)) lasPanel({ es, shell, dock: oneMic, layout: () => dispatchEvent(new Event('resize')), who: () => current, to: () => micTarget()?.name, voice: { start: n => byName.has(n) ? start(byName.get(n), oneBtn) : Promise.resolve(false), stop }, agents: () => [...S.agents].sort((x, y) => ((S.top || []).indexOf(x.name) + 1 || 1e9) - ((S.top || []).indexOf(y.name) + 1 || 1e9)) }); };
+  const panel = () => { if (!device && /^https?:$/.test(location.protocol)) lasPanel({ es, shell, dock: oneMic, layout: () => dispatchEvent(new Event('resize')), who: () => current, to: () => micTarget()?.name, voice: canTalk ? hand : null, lead, agents: () => [...S.agents].sort((x, y) => ((S.top || []).indexOf(x.name) + 1 || 1e9) - ((S.top || []).indexOf(y.name) + 1 || 1e9)) }); };
 
   // ── state: one call, polled; a 304 (or the same body) changes nothing on screen ──
   const load = async () => {
@@ -1134,7 +1162,7 @@ html[data-size=icon] .talking { display: none; }
     const n = hashName();
     if (!history.state) history.replaceState({ agent: n }, '', location.href);
     if (n) await show(n, false);
-    panel();
+    panel(); if (!device) lasLead(oneMic, '~las');
     // Pushed by the backend the moment something changes; the slow look below is for what it doesn't watch.
     const live = () => { const ws = new WebSocket(location.origin.replace(/^http/, 'ws') + '/live'); ws.onmessage = load; ws.onclose = () => setTimeout(live, 2000); };
     if (!device && /^https?:$/.test(location.protocol)) live();

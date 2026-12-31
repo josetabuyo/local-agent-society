@@ -597,7 +597,7 @@ html[data-shell] :is(.cover, .card > header) { cursor: default; -webkit-user-sel
   };
 
   // The page's mic (served by the backend, never as file://, never inside the phone app — it has its own):
-  // hold to talk and release to send; a short tap starts hands-free, the next tap sends. The recording is raw
+  // a press chooses it, a short hold starts recording and the next press (or the space bar) sends. The recording is raw
   // (no echo cancellation, noise suppression or gain), at the mic's own rate, sent whole as a 24-bit WAV; the
   // backend keeps it in ~/.las/audio and the agent gets an audio message pointing at it (LAS never transcribes).
   const served = /^https?:$/.test(location.protocol) && !location.pathname.startsWith('/device/');
@@ -615,12 +615,12 @@ html[data-shell] :is(.cover, .card > header) { cursor: default; -webkit-user-sel
   }
   if (served && pageAgent && !archive && navigator.mediaDevices?.getUserMedia) {
     const talk = dock();
-    const mic = talk.appendChild(make('button', { className: 'mic', type: 'button', title: es ? `Mantené apretado para hablarle a ${pageAgent}` : `Hold to talk to ${pageAgent}` }));
+    const mic = talk.appendChild(make('button', { className: 'mic', type: 'button', title: es ? `Mantené un momento para hablarle a ${pageAgent}; otro clic envía` : `Hold a moment to talk to ${pageAgent}; another click sends` }));
     mic.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3.5 3.5 0 0 0 3.5-3.5v-6a3.5 3.5 0 0 0-7 0v6A3.5 3.5 0 0 0 12 15Zm6-3.5a1 1 0 1 0-2 0 4 4 0 0 1-8 0 1 1 0 1 0-2 0 6 6 0 0 0 5 5.91V20H8.5a1 1 0 1 0 0 2h7a1 1 0 1 0 0-2H13v-2.59a6 6 0 0 0 5-5.91Z"/></svg>';
     mic.setAttribute('aria-label', mic.title);
     const say = talk.appendChild(make('p', { className: 'say' }));
     say.setAttribute('aria-live', 'polite');
-    let rec = null, downAt = 0, handsFree = false, sayTimer, down = null, drag = null;
+    let rec = null, to = pageAgent, sayTimer, down = null, drag = null;
     const tell = (text, ms) => { say.textContent = text; clearTimeout(sayTimer); if (ms) sayTimer = setTimeout(() => { say.textContent = ''; }, ms); };
     const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
     const wav = (chunks, channels, rate) => {
@@ -636,12 +636,14 @@ html[data-shell] :is(.cover, .card > header) { cursor: default; -webkit-user-sel
       }
       return new Blob([buf], { type: 'audio/wav' });
     };
+    const HOW = es ? 'Te escucho. Clic o espacio envía, Esc lo descarta.' : 'Listening. A click or space sends, Esc throws it away.';
+    const told = (on, ok) => document.dispatchEvent(new CustomEvent('las:rec', { detail: { on, ok } }));
     const start = async () => {
       if (rec) return true;
-      rec = { chunks: [], t0: performance.now() };
+      rec = { chunks: [], t0: performance.now(), to }; told(true);
       talk.dataset.state = 'rec';
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: { ideal: 2 }, sampleRate: { ideal: 48000 } } });
+        const stream = await lasOpenMic();
         if (!rec) { stream.getTracks().forEach(t => t.stop()); return; }
         const set = stream.getAudioTracks()[0].getSettings(), channels = Math.max(1, Math.min(2, set.channelCount || 1));
         const ctx = new AudioContext(set.sampleRate ? { sampleRate: set.sampleRate } : undefined);
@@ -653,39 +655,43 @@ html[data-shell] :is(.cover, .card > header) { cursor: default; -webkit-user-sel
           for (let c = 0; c < channels; c++) { const d = e.inputBuffer.getChannelData(c); for (let i = 0; i < n; i++) { out[i * channels + c] = d[i]; peak = Math.max(peak, Math.abs(d[i])); } }
           rec?.chunks.push(out);
           mic.style.setProperty('--level', Math.min(1, peak * 3).toFixed(2));
-          if (rec && !drag?.target) tell((es ? 'Escuchando ' : 'Listening ') + clock((performance.now() - rec.t0) / 1000));
+          if (rec && !drag?.target) tell((rec.to === pageAgent ? '' : rec.to + ' · ') + clock((performance.now() - rec.t0) / 1000) + ' · ' + HOW);
         };
         src.connect(proc); proc.connect(mute); mute.connect(ctx.destination);
         Object.assign(rec, { stream, ctx, proc, channels, rate: ctx.sampleRate });
       } catch (err) {
-        rec = null; talk.dataset.state = '';
+        rec = null; talk.dataset.state = ''; told(false, false);
         tell(es ? 'El navegador no dio el micrófono. Permitilo en el candado de la barra de direcciones.' : 'The browser gave no microphone. Allow it from the lock in the address bar.', 8000);
         return false;
       }
     };
     const stop = async (send = true, on = null) => {
-      const r = rec; rec = null; handsFree = false;
+      const r = rec; rec = null;
       mic.style.setProperty('--level', 0);
       if (!r) return;
       r.stream?.getTracks().forEach(t => t.stop());
       try { r.proc?.disconnect(); r.ctx?.close(); } catch {}
       const secs = (performance.now() - r.t0) / 1000;
-      if (!send || !r.chunks.length || secs < .4) { talk.dataset.state = ''; tell(send ? (es ? 'Muy corto: no se envió nada.' : 'Too short: nothing sent.') : '', 3000); return false; }
+      if (send && secs >= .4 && r.chunks.length && lasSilent(r)) { talk.dataset.state = ''; tell(es ? 'El micrófono no dio sonido: no se envió nada. Probá de nuevo.' : 'The mic gave no sound: nothing sent. Try again.', 8000); told(false, false); return false; }
+      if (!send || !r.chunks.length || secs < .4) { talk.dataset.state = ''; tell(send ? (es ? 'Muy corto: no se envió nada.' : 'Too short: nothing sent.') : '', 3000); told(false, send ? false : null); return false; }
       talk.dataset.state = 'send'; tell(es ? 'Enviando…' : 'Sending…');
       try {
         // dropped on a block, a row, a drawing or the selection: that text goes with it, so the agent knows what it is about
         const headers = { 'content-type': 'audio/wav', ...(on ? { 'x-las-about': encodeURIComponent(on.length > 1200 ? on.slice(0, 1200) + ' …' : on) } : {}) };
-        const res = await fetch(`/agents/${encodeURIComponent(pageAgent)}/voice?origin=page&lang=${es ? 'es' : 'en'}`, { method: 'POST', headers, body: wav(r.chunks, r.channels, r.rate) });
+        const res = await fetch(`/agents/${encodeURIComponent(r.to)}/voice?origin=page&lang=${es ? 'es' : 'en'}`, { method: 'POST', headers, body: wav(r.chunks, r.channels, r.rate) });
         if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.status);
-        tell(on ? (es ? `Audio enviado a ${pageAgent}, sobre lo que marcaste.` : `Audio sent to ${pageAgent}, about what you marked.`)
-          : (es ? `Audio enviado a ${pageAgent}. Lo escucha y te contesta.` : `Audio sent to ${pageAgent}. It listens and answers.`), 5000);
-        return true;
+        tell(on ? (es ? `Audio enviado a ${r.to}, sobre lo que marcaste.` : `Audio sent to ${r.to}, about what you marked.`)
+          : (es ? `Audio enviado a ${r.to}. Lo escucha y te contesta.` : `Audio sent to ${r.to}. It listens and answers.`), 5000);
+        told(false, true); return true;
       } catch (err) {
         tell((es ? 'No se pudo enviar: ' : 'Could not send: ') + err.message, 8000);
-        return false;
+        told(false, false); return false;
       } finally { talk.dataset.state = ''; }
     };
-    spaceMic = { start, stop };   // the sheet's space bar (cli/panel.js) uses this same mic
+    // this same mic, for the panels (cli/panel.js): the sheet's space bar, the chips of the conversation
+    spaceMic = { start: n => { if (n) spaceMic.aim(n); return start(); }, stop, live: () => !!rec, target: () => to, tell: text => tell(text, 4000),
+      aim: n => { to = n || pageAgent; if (rec) rec.to = to; else if ('armed' in talk.dataset && n) tell(es ? `Para ${to}.` : `To ${to}.`, 3000); document.dispatchEvent(new CustomEvent('las:aim')); } };
+    lasSpace(talk, spaceMic);
     // Hold the mic and carry it: over a block, a row, a drawing or the selected text, that is marked, and letting go
     // there sends the recording about it. Over the keyboard, the two swap places (lasLead) and nothing is sent.
     const ghost = make('div', { className: 'mic-ghost', innerHTML: mic.innerHTML, hidden: true });
@@ -697,10 +703,18 @@ html[data-shell] :is(.cover, .card > header) { cursor: default; -webkit-user-sel
     };
     const mark = t => { document.querySelectorAll('.las-drop').forEach(el => el.classList.remove('las-drop')); t?.el?.classList.add('las-drop'); t?.keys && talk.querySelector('.keys')?.classList.add('las-drop'); };
     const endDrag = () => { const t = drag?.target; drag = null; ghost.hidden = true; mark(null); return t; };
-    mic.addEventListener('pointerdown', e => { e.preventDefault(); mic.setPointerCapture(e.pointerId); down = { x: e.clientX, y: e.clientY }; if (handsFree) return; downAt = performance.now(); start(); });
+    let holdTimer = null, ending = false;
+    mic.addEventListener('pointerdown', e => {
+      if (e.button) return;
+      e.preventDefault(); mic.setPointerCapture(e.pointerId); down = { x: e.clientX, y: e.clientY };
+      if (rec) { ending = true; return; }
+      holdTimer = setTimeout(() => { holdTimer = null; start(); }, LAS_HOLD);
+    });
     mic.addEventListener('pointermove', e => {
-      if (!rec || handsFree || !down) return;
+      if (ending || !down) return;
       if (!drag && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 14) return;
+      if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; start(); }   // carried right away
+      if (!rec) return;
       drag ||= {}; ghost.hidden = false; ghost.style.left = e.clientX + 'px'; ghost.style.top = e.clientY + 'px';
       ghost.hidden = true; drag.target = over(e.clientX, e.clientY); ghost.hidden = false;
       mark(drag.target);
@@ -709,22 +723,30 @@ html[data-shell] :is(.cover, .card > header) { cursor: default; -webkit-user-sel
     });
     mic.addEventListener('pointerup', () => {
       down = null;
+      if (ending) { ending = false; stop(); return; }
+      if (holdTimer) {   // a press: the mic is chosen (it takes the middle if the keyboard was there), or put down
+        clearTimeout(holdTimer); holdTimer = null;
+        const swap = talk.dataset.lead === 'keys';
+        if (swap) lasLead(talk, pageAgent, true);
+        lasArm(talk, swap || !('armed' in talk.dataset));
+        tell('armed' in talk.dataset ? (es ? `Para ${to}. Mantené el micrófono o la barra de espacio y hablá.` : `To ${to}. Hold the mic or the space bar and talk.`) : '', 5000);
+        return;
+      }
       if (drag) {
         const t = endDrag();
         if (t?.keys) { stop(false); lasLead(talk, pageAgent, true); return; }
-        stop(true, t?.text || null); return;
+        if (t) { stop(true, t.text || null); return; }
       }
-      if (handsFree) { stop(); return; }
-      if (performance.now() - downAt < 300) { handsFree = true; tell(es ? 'Manos libres: tocá de nuevo para enviar.' : 'Hands-free: tap again to send.'); return; }
-      stop();
+      if (rec) tell(HOW);   // it goes on without the hand
     });
-    mic.addEventListener('pointercancel', () => { down = null; endDrag(); stop(false); });
+    mic.addEventListener('pointercancel', () => { down = null; ending = false; clearTimeout(holdTimer); holdTimer = null; endDrag(); stop(false); });
+    mic.addEventListener('click', e => { if (!e.detail) rec ? stop() : start(); });   // the keyboard's Enter
     addEventListener('keydown', e => { if (e.key === 'Escape' && rec) { stop(false); tell(es ? 'Cancelado.' : 'Cancelled.', 2000); } });
   }
 
   // The wheel and the keyboard: this whole surface as settings, or as a sheet to write on (cli/panel.js).
   if (served && pageAgent && !archive && !single && (window.top === window || new URLSearchParams(location.search).has('float')))
-    lasPanel({ es, shell, dock: dock(), layout, who: () => pageAgent, to: () => pageAgent, voice: spaceMic });
+    lasPanel({ es, shell, dock: dock(), layout, who: () => pageAgent, to: () => spaceMic?.target() || pageAgent, voice: spaceMic, lead: () => lasLead(dock(), pageAgent, true) });
   // another agent's name on this page (the conversation) carried off it: its widget, where it is let go
   if (served && !archive && window.top === window && !location.pathname.startsWith('/device/')) lasLift({ shell, knows: () => true });
   if (served && pageAgent && !archive) { lasLead(dock(), pageAgent); lasLeadDrag(dock(), pageAgent); }
