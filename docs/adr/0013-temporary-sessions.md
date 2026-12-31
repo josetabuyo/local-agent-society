@@ -17,6 +17,8 @@ session, a message waited in the mailbox and nobody answered.
 - **It leaves by itself** (`DELETE …/temp-session`) when the widget closes or a real terminal of the agent connects.
   Never in the middle of a turn: a session whose bridge has a child process is busy, and is asked again every 20 s.
   If the widget comes back meanwhile, it stays. Only the session recorded in `data/temp_sessions.json` is ever closed.
+- **It remembers.** The next temporary session of the agent goes on with the last one's conversation
+  (`data/temp_conversations.json`, per runtime). A new one starts only when the human says "nueva conversación".
 - **LAS's terminals** (`cli/terminals.py`, `terminals` in `~/.las/settings.json`, `GET/POST /terminals`): the runtimes
   there are (Claude, Claude relay, Codex, and any added command, run as `las <command…>`), each on or off, the usual one
   (Claude; `none` = nothing opens by itself) and what a double click on the dock's button does. An agent may choose its

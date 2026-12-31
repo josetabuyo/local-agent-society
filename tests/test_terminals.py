@@ -45,6 +45,7 @@ def test_a_program_is_added_and_taken_away():
 def behind(app, tmp_path, monkeypatch):
     main, client = app
     monkeypatch.setattr(main, "TEMP_SESSIONS_FILE", tmp_path / "temp.json")
+    monkeypatch.setattr(main, "TEMP_TALKS_FILE", tmp_path / "talks.json")
     lines, closed, timers = [], [], []
 
     def run_las(line, cwd):
@@ -153,3 +154,29 @@ def test_a_voice_session_can_open_beside_a_terminal_without_taking_its_place(beh
     _register(client, "codex-1", "codex")
     view = client.post("/agents/Robo/sessions/voice", json={"runtime": "claude", "default": False}).json()
     assert view["default"] == "codex-1" and len(view["sessions"]) == 2
+
+
+def test_the_widget_opened_again_goes_on_with_its_conversation_until_a_new_one_is_asked_for(behind, tmp_path, monkeypatch):
+    from cli import voice_session as v
+    main, client, lines, *_ = behind
+    monkeypatch.setattr(v, "VOICE_DIR", tmp_path / "voice")
+    convs = [f"{i}" * 8 + "-1111-4111-8111-111111111111" for i in range(1, 5)]
+
+    def run_las(line, cwd):
+        lines.append(line)
+        client.post("/agents/Robo/sessions", json={"sid": f"temp-{len(lines)}", "runtime": "claude", "pid": 7, "cwd": "/x",
+                                                   "detached": {"command": f"las voice-turn claude {convs[len(lines) - 1]}", "log": "l"}})
+        return "connected"
+    monkeypatch.setattr(main, "_run_las", run_las)
+
+    def again():
+        client.delete("/agents/Robo/temp-session")
+        client.post("/agents/Robo/temp-session")
+        return lines[-1]
+    client.post("/agents/Robo/temp-session")
+    v.set_id(convs[0], "talk-1")   # a turn ran
+    assert again().endswith("--resume talk-1")
+    v.set_id(convs[1], "talk-1")   # what opening it with --resume does
+    assert again().endswith("--resume talk-1")
+    v.clear(convs[2])              # "nueva conversación", and nothing since
+    assert "--resume" not in again()

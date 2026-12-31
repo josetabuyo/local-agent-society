@@ -210,3 +210,12 @@ def test_a_conversation_that_no_longer_exists_is_started_again(tmp_path, monkeyp
     run, calls = recorder(lambda argv: Done("", 1, "No conversation found with session ID: 3f800ed0-gone") if "--resume" in argv else Done("Acá estoy."))
     assert v.run_turn("claude", "g1", "hola", name="Robo", locale="es-MX", cwd=str(tmp_path), run=run) == "Acá estoy."
     assert len(calls) == 2 and v.current_id("g1") != "3f800ed0-gone"
+
+
+def test_a_codex_thread_that_no_longer_exists_is_started_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(v, "VOICE_DIR", tmp_path / "voice")
+    v.set_id("g2", "gone")
+    new = '{"type":"thread.started","thread_id":"t-new"}\n{"type":"item.completed","item":{"type":"agent_message","text":"Acá estoy."}}'
+    run, calls = recorder(lambda argv: Done("", 1, "thread/resume failed: no rollout found for thread id gone") if "resume" in argv else Done(new))
+    assert v.run_turn("codex", "g2", "hola", name="Robo", locale="es-MX", cwd=str(tmp_path), run=run) == "Acá estoy."
+    assert len(calls) == 2 and v.current_id("g2") == "t-new"

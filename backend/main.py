@@ -2004,6 +2004,7 @@ def start_voice_session(name: str, body: VoiceSessionRequest):
 # widget is closed or a real terminal of the agent connects — never in the middle of a turn.
 
 TEMP_SESSIONS_FILE = DATA_DIR / "temp_sessions.json"   # {agent: sid}
+TEMP_TALKS_FILE = DATA_DIR / "temp_conversations.json"   # {agent: {runtime: voice conversation}}
 TEMP_RETIRE_RETRY_S = 20
 _temp_lock = threading.Lock()
 _temp_starting: set[str] = set()
@@ -2024,6 +2025,24 @@ def _set_temp_sid(name: str, sid: str | None) -> None:
         save_json(TEMP_SESSIONS_FILE, rows)
 
 
+def _keep_temp_talk(name: str, session: dict) -> None:
+    """Remember which conversation a temporary session holds: the next one goes on with it."""
+    m = re.search(r"\bvoice-turn \S+ ([0-9a-f-]{36})\b", (session.get("detached") or {}).get("command") or "")
+    if not m:
+        return   # an added program keeps no conversation
+    with _temp_lock:
+        rows = load_json(TEMP_TALKS_FILE, {})
+        rows.setdefault(name, {})[session["runtime"]] = m.group(1)
+        save_json(TEMP_TALKS_FILE, rows)
+
+
+def _last_temp_talk(name: str, runtime: str) -> str | None:
+    """The id to resume, or None: never talked, or the human asked for a new conversation and said nothing since."""
+    from cli import voice_session
+    conv = (load_json(TEMP_TALKS_FILE, {}).get(name) or {}).get(runtime)
+    return (voice_session.current_id(conv) or None) if conv else None
+
+
 def _ensure_temp_session(name: str) -> str | None:
     """Open the temporary session of `name` if nothing is behind it. Returns its sid, or None (somebody is
     already there, none is wanted, or it is being opened right now)."""
@@ -2042,12 +2061,13 @@ def _ensure_temp_session(name: str) -> str | None:
             return None
         _temp_starting.add(name)
     try:
-        view = start_voice_session(name, VoiceSessionRequest(runtime=runtime))
+        view = start_voice_session(name, VoiceSessionRequest(runtime=runtime, resume=_last_temp_talk(name, runtime)))
         new = next((s for s in view["sessions"] if s.get("detached")), None)
         if not new:
             raise HTTPException(500, "it opened but did not connect")
         _temp_leaving.discard(name)
         _set_temp_sid(name, new["sid"])
+        _keep_temp_talk(name, new)
         _temp_errors.pop(name, None)
         logger.info(f"[temp] {name}: {runtime} session {new['sid']} opened")
         return new["sid"]
@@ -2106,6 +2126,7 @@ def _retire_temp_session(name: str, *, again: bool = False) -> str:
         timer.start()
         return "busy"
     _temp_leaving.discard(name)
+    _keep_temp_talk(name, session)
     _set_temp_sid(name, None)
     close_session(name, sid)
     logger.info(f"[temp] {name}: session {sid} closed")

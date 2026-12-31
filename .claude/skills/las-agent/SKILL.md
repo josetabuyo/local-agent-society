@@ -468,7 +468,8 @@ with no terminal, chooses what a double press does and which runtime opens by it
 
 **Somebody is behind every open widget** (docs/adr/0013). Opening an agent's widget, or talking to it from a page, while
 it has no session opens a **temporary** one with no terminal: Claude, unless another was chosen. It leaves when the widget
-closes or a real terminal connects, never in the middle of a turn. The choice for every agent, and turning runtimes on,
+closes or a real terminal connects, never in the middle of a turn, and the next one goes on with the same conversation (the
+human says "nueva conversación" to start another). The choice for every agent, and turning runtimes on,
 off, adding or removing them, is on the LAS page: ⚙ → This computer → **Terminals** (`GET/POST /terminals`). An agent's own
 choice is `"terminal"` (a runtime id or `"none"`) and `"terminal_double"` in its `.las-agent.json`; absent = LAS's.
 

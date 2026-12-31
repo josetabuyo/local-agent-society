@@ -45,6 +45,7 @@ CLEAR_RE = re.compile(r"^\s*(?:/|barra\s+)?(?:clear|reset|new conversation|nueva
 NEW_CONVERSATION = "[las-new-conversation]"
 # The whole answer to a message that needs none: nothing is sent, nothing is spoken.
 NOTHING = "[las-nothing]"
+CODEX_GONE = "no rollout found"   # the same, from `codex exec resume ID`
 GONE = "No conversation found"   # what `claude --resume ID` says when that conversation is not on this machine
 
 
@@ -211,6 +212,10 @@ def run_turn(runtime: str, conv: str, text: str, *, name: str, locale: str, cwd:
             conv_id = started = str(uuid.uuid4())
             set_id(conv, conv_id)
             proc = go(claude_argv(claude, conv_id, text, instructions, resume=False))
+        if runtime == "codex" and proc.returncode != 0 and current_id(conv) and CODEX_GONE in f"{proc.stderr}{proc.stdout}":
+            print(f"[voice] codex conversation {current_id(conv)} no longer exists: starting a new one", file=sys.stderr)
+            clear(conv)
+            proc = go(codex_argv(conv, text, instructions, cwd))
     except subprocess.TimeoutExpired:
         return failure_text(locale, f"no answer after {TURN_TIMEOUT_S // 60} min")
     except OSError as err:
