@@ -25,6 +25,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import uuid
 from pathlib import Path
 
@@ -44,6 +45,7 @@ CLEAR_RE = re.compile(r"^\s*(?:/|barra\s+)?(?:clear|reset|new conversation|nueva
 NEW_CONVERSATION = "[las-new-conversation]"
 # The whole answer to a message that needs none: nothing is sent, nothing is spoken.
 NOTHING = "[las-nothing]"
+GONE = "No conversation found"   # what `claude --resume ID` says when that conversation is not on this machine
 
 
 def voice_instructions(name: str, locale: str) -> str:
@@ -201,7 +203,14 @@ def run_turn(runtime: str, conv: str, text: str, *, name: str, locale: str, cwd:
     else:
         argv = codex_argv(conv, text, instructions, cwd)
     try:
-        proc = run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TURN_TIMEOUT_S)
+        go = lambda argv: run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TURN_TIMEOUT_S)
+        proc = go(argv)
+        if runtime == "claude" and started is None and proc.returncode != 0 and GONE in f"{proc.stderr}{proc.stdout}":
+            # its file is no longer there (seen on uy-mac): it would fail on every message for good, so it starts a new one
+            print(f"[voice] claude conversation {conv_id} no longer exists: starting a new one", file=sys.stderr)
+            conv_id = started = str(uuid.uuid4())
+            set_id(conv, conv_id)
+            proc = go(claude_argv(claude, conv_id, text, instructions, resume=False))
     except subprocess.TimeoutExpired:
         return failure_text(locale, f"no answer after {TURN_TIMEOUT_S // 60} min")
     except OSError as err:

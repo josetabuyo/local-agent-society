@@ -202,3 +202,11 @@ def test_the_humans_message_reaches_it_as_it_is(monkeypatch):
     for source, sender in (("human", "Coach"), ("agent", "Coach"), ("", "")):
         monkeypatch.setenv("LAS_AGENT", "Coach"); monkeypatch.setenv("LAS_FROM", sender); monkeypatch.setenv("LAS_SOURCE", source)
         assert v.from_agent("hola") is None
+
+
+def test_a_conversation_that_no_longer_exists_is_started_again(tmp_path, monkeypatch):
+    monkeypatch.setattr(v, "VOICE_DIR", tmp_path / "voice")
+    v.set_id("g1", "3f800ed0-gone")
+    run, calls = recorder(lambda argv: Done("", 1, "No conversation found with session ID: 3f800ed0-gone") if "--resume" in argv else Done("Acá estoy."))
+    assert v.run_turn("claude", "g1", "hola", name="Robo", locale="es-MX", cwd=str(tmp_path), run=run) == "Acá estoy."
+    assert len(calls) == 2 and v.current_id("g1") != "3f800ed0-gone"

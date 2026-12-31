@@ -1936,6 +1936,7 @@ VOICE_RUNTIMES = {"claude": ["claude", "--headless"], "claudeRelay": ["claudeRel
 class VoiceSessionRequest(BaseModel):
     runtime: str = "claude"
     resume: Optional[str] = None   # a conversation id, or "--last" (this folder's latest)
+    default: bool = True           # False: whoever was listening (a terminal) keeps the mic and the plain messages
 
 
 from cli.oscompat import login_shell_argv
@@ -1986,7 +1987,11 @@ def start_voice_session(name: str, body: VoiceSessionRequest):
         line = f"las {added[body.runtime]}"
     else:
         line = " ".join(["las", *VOICE_RUNTIMES[body.runtime], "--no-widget", *resume])
+    with _sessions_lock:
+        before = _default_sid(_load_sessions(name))
     output = _run_las(line, entry["path"])
+    if not body.default and before and before in _load_sessions(name):
+        touch_session(name, before)
     with _sessions_lock:
         view = _sessions_view(name, _load_sessions(name))
     return {"ok": True, "runtime": body.runtime, "output": output, **view}

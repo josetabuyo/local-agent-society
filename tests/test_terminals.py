@@ -146,3 +146,10 @@ def test_a_tile_let_go_and_a_message_pressed_twice_reach_the_app(app, monkeypatc
     client.post("/agents/Robo/page-widget?focus=1")
     assert asked == ["Robo?action=page&x=300&y=-20", "Robo?action=focus"]
     assert client.post("/agents/Nobody/page-widget?x=1&y=1").status_code == 404
+
+
+def test_a_voice_session_can_open_beside_a_terminal_without_taking_its_place(behind):
+    main, client, *_ = behind
+    _register(client, "codex-1", "codex")
+    view = client.post("/agents/Robo/sessions/voice", json={"runtime": "claude", "default": False}).json()
+    assert view["default"] == "codex-1" and len(view["sessions"]) == 2
