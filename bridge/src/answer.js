@@ -13,7 +13,8 @@ const HUMAN_ORIGINS = new Set(['human', 'voice']);
 export function makeAnswer({ agent, send, speak = null, out = process.stderr }) {
   return async function answer({ to, text, origin }) {
     if (!to) throw new Error('an answer with no recipient');
-    if (to !== agent) return send(to, text);
+    // "human" is who wrote when the sender named no agent: nobody to send to, somebody to speak to
+    if (to !== agent && !(to === 'human' && HUMAN_ORIGINS.has(origin))) return send(to, text);
     if (HUMAN_ORIGINS.has(origin) && speak) {
       await speak(text);
       out.write(`[spoken to the human] ${text}\n`);

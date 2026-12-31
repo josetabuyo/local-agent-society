@@ -31,3 +31,11 @@ test('ExecSink textAs=arg: the text is ONE more argument, quoted whatever it hol
   assert.equal(quoteArg("a'b", 'linux'), "'a'\\''b'");
   assert.equal(quoteArg('a"b', 'win32'), '"a\\"b"');
 });
+
+test('an answer to a human who came with no agent name is spoken, never sent to an agent called "human"', async () => {
+  const { makeAnswer } = await import('../src/answer.js');
+  const sent = [], spoken = [];
+  const answer = makeAnswer({ agent: 'Me', send: async (...a) => sent.push(a), speak: async (t) => spoken.push(t), out: { write() {} } });
+  await answer({ to: 'human', text: 'listo', origin: 'human' });
+  assert.deepEqual([sent, spoken], [[], ['listo']]);
+});

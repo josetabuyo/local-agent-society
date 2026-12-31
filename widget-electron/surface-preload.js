@@ -28,8 +28,12 @@ contextBridge.exposeInMainWorld('lasShell', {
   set: (name, patch) => ipcRenderer.send('surface:set', name || null, patch),
   phones: () => ipcRenderer.send('surface:phones'),
   // A new terminal in this agent's folder; the LAS page may name the agent it is showing (its zoom).
-  // `how: 'continue'` also starts Claude on the folder's last conversation.
-  terminal: (name, how) => ipcRenderer.invoke('surface:terminal', typeof name === 'string' ? name : null, how === 'continue' ? 'continue' : null),
+  // `how` (cli/terminals.py ACTIONS): 'terminal' only the folder, 'continue' Claude on its last conversation, 'claude', 'codex', 'folder'.
+  terminal: (name, how) => ipcRenderer.invoke('surface:terminal', typeof name === 'string' ? name : null, typeof how === 'string' ? how : null),
+  // An agent's tile carried off the page: 'start' (with its name), then 'drop' where the hand is, or 'cancel'.
+  lift: (phase, name) => ipcRenderer.send('surface:lift', String(phase), typeof name === 'string' ? name : null),
+  // Go to an agent's window, wherever it is (opened here when it is closed).
+  go: (name) => ipcRenderer.send('surface:go', String(name)),
   remove: (name) => ipcRenderer.invoke('surface:remove', name),
   close: () => ipcRenderer.send('surface:close'),
   toBrowser: () => ipcRenderer.send('surface:to-browser'),

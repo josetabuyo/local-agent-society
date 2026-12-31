@@ -14,6 +14,7 @@ import tempfile
 os.environ.setdefault("LAS_BACKEND_LOG_DIR", tempfile.mkdtemp(prefix="las-backend-test-logs-"))
 # Importing backend/main.py must not start fetching GitHub in the background (backend/updates.py).
 os.environ.setdefault("LAS_NO_UPDATE_CHECK", "1")
+os.environ.setdefault("LAS_NO_TEMP_SESSIONS", "1")  # a test that sends as the human must never open a real session
 os.environ.setdefault("LAS_NO_WIDGET_WATCHDOG", "1")  # importing backend/main.py must never reopen the real widget
 
 

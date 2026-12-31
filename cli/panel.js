@@ -1,7 +1,8 @@
   // ── the panel (cli/panel.js): the wheel turns the whole surface into settings, the keyboard into a sheet to write on ──
   // As a widget the window grows to a size that suits it and goes back to the exact one it had. `who()`: the agent being
   // looked at (null: all of them, the LAS page); `to()`: who the keyboard writes to; `agents()`: everyone, on the LAS page.
-  const lasPanel = ({ es, shell, dock, layout, who, to, agents = () => [] }) => {
+  // `voice`: this page's mic ({ start(agent), stop(send) }), for the space bar held on the sheet.
+  const lasPanel = ({ es, shell, dock, layout, who, to, agents = () => [], voice = null }) => {
     const root = document.documentElement, still = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const t = (a, b) => es ? a : b, kept = () => { try { return JSON.parse(sessionStorage.lasPanel || 'null'); } catch { return null; } };
     const el = (tag, props, ...kids) => { const e = lasMake(tag, props); e.append(...kids.filter(k => k != null)); return e; };
@@ -26,7 +27,7 @@
       e.preventDefault(); pendingLink = text; open('config', who());
     });
 
-    let sizeWas = null, box = null, kind = null, name = null, at = 0, draft = '', turn = 0, busy = false, stopArt = () => {}, stopLog = () => {};
+    let sizeWas = null, box = null, kind = null, name = null, at = 0, draft = '', turn = 0, busy = false, stopArt = () => {}, stopLog = () => {}, taping = null;   // taping(send): ends what the space bar is recording
     const button = (cls, html, label, k) => {
       const b = el('button', { type: 'button', className: cls, innerHTML: html, title: label, onclick: () => toggle(k) });
       b.setAttribute('aria-label', label); b.setAttribute('aria-pressed', 'false'); return b;
@@ -39,12 +40,14 @@
     // ── open, switch, close ──
     const toggle = k => kind === k ? close() : open(k);
     document.addEventListener('las:talk', () => toggle('talk'));
-    document.addEventListener('las:run', () => open('run'));   // the terminal button, held (cli/surface.js)   // the conversation button of the dock's row (cli/surface.js lasBar)
+    // the conversation button of the dock's row (cli/surface.js lasBar)
+    document.addEventListener('las:run', () => toggle('run'));   // the terminals button (cli/surface.js)
+    const pressed = () => { for (const [b, k] of [[gear, 'config'], [keys, 'write'], [dock.querySelector('.term'), 'run']]) b?.setAttribute('aria-pressed', String(kind === k)); };
     const open = async (k, agent = who()) => {
       if (!kind) { at = scrollY; sizeWas = root.dataset.size; }
       kind = k; name = agent; root.dataset.panel = k;
       sessionStorage.lasPanel = JSON.stringify({ kind, name, at });
-      gear.setAttribute('aria-pressed', String(k === 'config')); keys.setAttribute('aria-pressed', String(k === 'write'));
+      pressed();
       draw(); layout();
       await shell?.panel(['machines', 'talk', 'run'].includes(k) ? 'config' : k, !still);
       box?.querySelector('textarea')?.focus();
@@ -55,10 +58,12 @@
       await shell?.panel(null, !still, typeof shape === 'string' ? shape : null);
       kind = null; busy = false; turn++; stopArt(); stopLog(); box?.remove(); box = null;
       delete sessionStorage.lasPanel; delete root.dataset.panel;
-      gear.setAttribute('aria-pressed', 'false'); keys.setAttribute('aria-pressed', 'false');
+      pressed();
       layout(); scrollTo({ top: at, behavior: 'instant' });
     };
-    addEventListener('keydown', e => { if (e.key === 'Escape' && kind && !dock.matches('[data-state=rec]')) { e.stopPropagation(); close(); } }, true);
+    addEventListener('keydown', e => {
+      if (e.key === 'Escape' && taping) { e.preventDefault(); e.stopPropagation(); taping(false); return; }   // the space bar's recording, thrown away
+      if (e.key === 'Escape' && kind && !dock.matches('[data-state=rec]')) { e.stopPropagation(); close(); } }, true);
 
     const frame = (cls, title, top) => {
       turn++; stopArt(); stopLog(); box?.remove();
@@ -245,10 +250,11 @@
           live && flip(t('Páginas vivas', 'Live pages'), t('La de cada agente dice dónde están las cosas con cada mensaje. Un agente puede decidir por su cuenta en su propia rueda.', 'Every agent’s page says where things stand with each message. An agent can decide for itself in its own wheel.'), !!live.on, on => api('/settings/live-page', 'POST', { on })),
           (() => { const say = u => !u ? '' : u.available ? t('Hay una versión nueva: corré las update.', 'There is a new version: run las update.') : t('LAS está al día.', 'LAS is up to date.');
             const r = row(t('Actualizaciones', 'Updates'), say(update), press(t('Buscar', 'Check'), () => save(async () => { r.querySelector('.why').textContent = t('Buscando…', 'Checking…'); r.querySelector('.why').textContent = say(await api('/update/check', 'POST')); }))); return r; })(),
+          row(t('Terminales', 'Terminals'), t('Cuál se abre sola detrás de un widget, y cuáles hay.', 'Which one opens by itself behind a widget, and which there are.'), press(t('Abrir', 'Open'), () => open('run', null))),
           row(t('Computadoras de confianza', 'Trusted computers'), t('Conectar otra con un código, y elegir qué agente habla con cuál.', 'Connect another one with a code, and choose which agent talks with which.'), press(t('Abrir', 'Open'), () => open('machines', null))),
           p && row(t('Teléfonos', 'Phones'), t('Vincular uno nuevo o sacar uno.', 'Pair a new one or remove one.'), press(t('Abrir', 'Open'), () => shell.phones()))),
         group(t('Cada agente', 'Each agent'), el('div', { className: 'who' }, ...agents().map(a => {
-          const b = el('button', { type: 'button', textContent: a.name, title: a.name, onclick: () => open('config', a.name) });
+          const b = el('button', { type: 'button', textContent: a.name, title: a.name, onclick: () => open('config', a.name) }); b.dataset.lift = a.name;
           b.style.setProperty('--c', a.color); b.style.setProperty('--on-c', a.on_color); return b; }))),
         p && el('section', { className: 'end' }, row(t('Volver al navegador', 'Back to the browser'), '', press(t('Abrir', 'Open'), () => shell.toBrowser())), row(t('Cerrar este widget', 'Close this widget'), '', press(t('Cerrar', 'Close'), () => shell.close()))),
       ] : [
@@ -391,7 +397,7 @@
       if (pick) box.querySelector('.of').append(pick);
       const ink = () => { const a = people.find(x => x.name === dest); if (a) { box.style.setProperty('--agent', a.color); box.style.setProperty('--on-agent', a.on_color); } };
       const log = el('div', { className: 'log', ariaLive: 'polite' }), area = el('textarea', { rows: 1, value: draft, placeholder: t('Escribí acá', 'Write here'), ariaLabel: t('Tu mensaje', 'Your message') });
-      const note = el('p', { className: 'note' }), hint = t('Enter envía. Shift + Enter, otra línea. Esc vuelve.', 'Enter sends. Shift + Enter, a new line. Esc goes back.');
+      const note = el('p', { className: 'note' }), hint = voice ? t('Enter envía. Mantené espacio para hablar. Esc vuelve.', 'Enter sends. Hold space to talk. Esc goes back.') : t('Enter envía. Shift + Enter, otra línea. Esc vuelve.', 'Enter sends. Shift + Enter, a new line. Esc goes back.');
       const go = el('button', { type: 'submit', className: 'go', title: t('Enviar', 'Send'), ariaLabel: t('Enviar', 'Send'), innerHTML: svg('<path d="M12 20V4M5 11l7-7 7 7"/>') });
       const form = el('form', {}, area, go, note); note.textContent = hint;
       box.append(log, form); ink();
@@ -399,7 +405,34 @@
       const big = () => area.style.setProperty('--big', (n => n < 24 ? 44 : n < 70 ? 34 : n < 180 ? 27 : 21)(area.value.length) + 'px');
       big();
       area.oninput = () => { draft = area.value; big(); const b = area.getBoundingClientRect(); picture.touch(b.left + Math.min(b.width, area.value.length * 17 % Math.max(60, b.width)), b.top); };
-      area.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } };
+      // The space bar held is the mic: it records while it is down and letting go sends the sound, as the dock's mic does.
+      // A tap is a space, as always; what was written stays there.
+      let hold = null, before = null, waves = null;
+      const end = async send => {
+        taping = null; clearInterval(waves); delete form.dataset.rec; note.textContent = send ? t('Enviando…', 'Sending…') : hint;
+        const ok = await voice.stop(send);
+        if (!send) return;
+        note.textContent = ok ? hint : t('No se envió: muy corto, o falló el micrófono.', 'Not sent: too short, or the mic failed.');
+        if (ok) { waiting = Date.now(); shown = ''; look(); }
+      };
+      const begin = () => {
+        hold = null; area.value = draft = before[0]; area.setSelectionRange(before[1], before[2]); big();
+        taping = end; form.dataset.rec = ''; note.textContent = t('Te escucho. Soltá el espacio para enviar, Esc lo descarta.', 'Listening. Let go of space to send, Esc throws it away.');
+        waves = setInterval(() => { const b = area.getBoundingClientRect(); picture.touch(b.left + Math.random() * b.width, b.top); }, 260);
+        voice.start(dest).then(ok => { if (ok === false && taping === end) { taping = null; clearInterval(waves); delete form.dataset.rec; note.textContent = t('No hay permiso para el micrófono.', 'No permission for the microphone.'); } });
+      };
+      const letGo = () => { clearTimeout(hold); hold = null; if (taping === end) end(true); };
+      if (voice) {
+        area.addEventListener('keydown', e => {
+          if (taping === end) { if (e.key !== 'Escape') e.preventDefault(); return; }
+          if (e.key !== ' ' || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) { clearTimeout(hold); hold = null; return; }
+          if (e.repeat) { e.preventDefault(); return; }
+          before = [area.value, area.selectionStart, area.selectionEnd]; clearTimeout(hold); hold = setTimeout(begin, 420);
+        });
+        area.addEventListener('keyup', e => { if (e.key === ' ') letGo(); });
+        area.addEventListener('blur', letGo);
+      }
+      area.onkeydown = e => { if (taping === end) return; if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } };
 
       let shown = '', waiting = 0, sent = null;
       const look = async () => {
@@ -431,7 +464,7 @@
         catch (err) { waiting = 0; sent = null; shown = ''; if (!area.value) { area.value = draft = text; big(); } note.textContent = t('No se envió: ', 'Not sent: ') + err.message; }
         look();
       };
-      look(); const timer = setInterval(look, 1000); stopLog = () => clearInterval(timer);
+      look(); const timer = setInterval(look, 1000); stopLog = () => { clearInterval(timer); clearTimeout(hold); if (taping === end) end(false); };
     };
 
     // ── the print behind: the halftone of the covers, here two gears in mesh, or the waves your keys send out ──
@@ -455,7 +488,7 @@
       const place = () => {
         const n = Math.max(cols.length, 1);
         list.style.setProperty('--n', n); heads.style.setProperty('--n', n);
-        heads.replaceChildren(...cols.map((c, i) => { const a = ink.get(c); const h = el('span', { textContent: c === HUMAN ? t('Vos', 'You') : c });
+        heads.replaceChildren(...cols.map((c, i) => { const a = ink.get(c); const h = el('span', { textContent: c === HUMAN ? t('Vos', 'You') : c }); if (a && !c.includes('@')) h.dataset.lift = c;
           h.style.setProperty('--c', ((i + .5) / n * 100) + '%'); if (a) { h.style.setProperty('--agent', a.color); h.style.setProperty('--on-agent', a.on_color); } return h; }));
         for (const b of list.children) b.style.setProperty('--c', ((cols.indexOf(b.dataset.who) + .5) / n * 100) + '%');
       };
@@ -477,7 +510,14 @@
             el('time', { textContent: new Date(m.ts).toLocaleTimeString(es ? 'es' : 'en', { hour: '2-digit', minute: '2-digit' }) }));
           bubble.dataset.who = s;
           if (a) { bubble.style.setProperty('--agent', a.color); bubble.style.setProperty('--on-agent', a.on_color); }
-          bubble.onclick = () => { if (!getSelection().toString()) bubble.classList.toggle('whole'); };
+          // One press shows it whole; two go to its agent's window, as a click on its notification does (yours: to whom you spoke).
+          const agent = s === HUMAN ? m.to : s, here = ink.get(agent) && !agent.includes('@');
+          if (here) bubble.title = t(`Doble clic: ir a ${agent}`, `Double click: go to ${agent}`);
+          lasPresses(bubble, () => { if (!getSelection().toString()) bubble.classList.toggle('whole'); }, () => {
+            getSelection().removeAllRanges();
+            if (!here) return;
+            if (agent === name && location.pathname !== '/') close(); else lasGo(shell, agent);
+          });
           list.append(bubble); shown++;
         }
         while (list.children.length > 400) list.firstChild.remove();
@@ -487,15 +527,27 @@
       await look(); const timer = setInterval(look, 3000); stopLog = () => clearInterval(timer);
     };
 
-    // ── terminals: one more, a voice session with no terminal, or a command to paste (each with its copy button) ──
-    const run = () => {
-      const cv = frame('config run', t('Terminales', 'Terminals'), el('span', { textContent: name || 'LAS' }));
+    // ── terminals. An agent's: the ones it has open, one more, and what opens by itself (docs/adr/0013). LAS's, from its
+    // page: which ones there are, on or off, the usual one for everybody. Both end with commands to copy. ──
+    const DOES = { terminal: ['Una terminal en su carpeta', 'A terminal in its folder'], continue: ['Seguir con Claude donde quedó', 'Carry on with Claude'], claude: ['Claude en una terminal', 'Claude in a terminal'], codex: ['Codex en una terminal', 'Codex in a terminal'], folder: ['Abrir su carpeta', 'Open its folder'] };
+    const run = async () => {
+      const back = name && name === who() ? el('span', { textContent: name }) : name || who() ? el('button', { type: 'button', onclick: () => open('config', who()), innerHTML: svg('<path d="M15 5l-7 7 7 7"/>') }, name || t('Configuración', 'Settings')) : el('span', { textContent: t('Para todos los agentes', 'For every agent') });
+      const cv = frame('config run', t('Terminales', 'Terminals'), back), my = turn;
       stopArt = art(cv, 'config');
       const win = /Windows/.test(navigator.userAgent), done = win ? '; if ($?) { exit }' : ' && exit';
-      const say = el('p', { className: 'why', role: 'status' });
-      const go = (label, act) => el('button', { type: 'button', className: 'btn', textContent: label, onclick: async () => {
-        say.textContent = '…'; try { await act(); say.textContent = t('Listo.', 'Done.'); } catch (e) { say.textContent = t('No se pudo: ', 'Could not: ') + e.message; } } });
-      const voice = runtime => () => api(of(name) + '/sessions/voice', 'POST', { runtime });
+      const say = el('span', { className: 'why', role: 'status' });
+      const groups = el('div', { className: 'groups' });
+      box.append(el('div', { className: 'hand' }, ...(shell?.terminal ? [press(t('Abrir una terminal', 'Open a terminal'), () => save(async () => { const r = await shell.terminal(name || undefined, 'terminal'); if (!r?.ok) throw new Error(r?.error || '?'); }))] : []), say), groups);
+      const redraw = async () => { const y = groups.scrollTop; await run(); const g = box?.querySelector('.groups'); if (g) g.scrollTop = y; };
+      const act = (doing, go) => async () => { say.textContent = doing; if (await save(go)) redraw(); };
+      let data, open_;
+      try { [data, open_] = await Promise.all([api('/terminals' + (name ? '?agent=' + encodeURIComponent(name) : '')), name ? api(of(name) + '/sessions') : null]); }
+      catch (e) { say.textContent = t('No se pudo leer: ', 'Could not read: ') + e.message; return; }
+      if (my !== turn || kind !== 'run') return;
+      const label = id => id === 'none' ? t('Ninguna', 'None') : data.runtimes.find(r => r.id === id)?.label || id;
+      const on = data.runtimes.filter(r => r.on), NONE = ['none', t('Ninguna', 'None')], LAS = '';
+      const does = id => t(...DOES[id]);
+
       const copyable = (cmd, what) => {
         const code = el('code', { textContent: cmd });
         const b = el('button', { type: 'button', className: 'btn copy', textContent: t('Copiar', 'Copy'), ariaLabel: t('Copiar el comando', 'Copy the command') });
@@ -506,24 +558,52 @@
         };
         return el('div', { className: 'row cmd' }, el('div', {}, code, el('p', { className: 'why', textContent: what })), b);
       };
-      const groups = el('div', { className: 'groups' });
-      box.append(groups);
+      const paste = el('section', {}, el('h3', { textContent: t('Para pegar en la terminal', 'To paste in the terminal') }),
+        copyable('las claude', t('Claude con LAS, en esta terminal.', 'Claude with LAS, in this terminal.')),
+        copyable('las codex', t('Codex con LAS, en esta terminal.', 'Codex with LAS, in this terminal.')),
+        copyable('las claude --headless' + done, t('Claude sin terminal: la ventana se cierra y queda escuchando.', 'Claude with no terminal: the window closes and it keeps listening.')),
+        copyable('las codex --headless' + done, t('Codex sin terminal, igual.', 'Codex with no terminal, the same.')),
+        copyable('las claude --headless --resume' + done, t('Sigue sin terminal la última conversación de esta carpeta.', 'Carries on, with no terminal, the last conversation of this folder.')),
+        copyable('las shell', t('Una terminal sin IA: los mensajes llegan escritos y los comandos se ejecutan después de preguntarte.', 'A terminal with no AI: messages arrive written, commands run after asking you.')));
+
+      if (name) {
+        const rows = open_.sessions.map(s => {
+          const temp = s.sid === data.temp;
+          const r = row(label(s.runtime) + (s.default && open_.sessions.length > 1 ? t(' · la que te escucha', ' · the one listening') : ''),
+            temp ? t('Temporal, sin terminal: se va al cerrar el widget o al abrir una terminal.', 'Temporary, no terminal: it leaves when the widget closes or a terminal opens.') : s.title || (s.detached ? t('Sin terminal', 'No terminal') : t('En una terminal', 'In a terminal')),
+            press(t('Cerrar', 'Close'), e => { const b = e.currentTarget;   // it asks first: what it is doing is cut short
+              if (b.dataset.sure) return act(t('Cerrando…', 'Closing…'), () => api(of(name) + '/sessions/' + encodeURIComponent(s.sid) + '/close', 'POST'))();
+              b.dataset.sure = 1; b.classList.add('delete'); b.textContent = t('Sí, cerrar', 'Yes, close'); setTimeout(() => { delete b.dataset.sure; b.classList.remove('delete'); b.textContent = t('Cerrar', 'Close'); }, 4000); }));
+          return r;
+        });
+        groups.append(
+          group(t('Abiertas ahora', 'Open now'), ...(rows.length ? rows : [row(t('Ninguna', 'None'), data.error ? t('La última no abrió: ', 'The last one did not open: ') + data.error : t('Hablale o escribile y se abre una sola.', 'Talk or write to it and one opens by itself.'))])),
+          group(t('Abrir una sin terminal', 'Open one with no terminal'), el('p', { className: 'why', textContent: t('No ocupa ninguna ventana: le hablás o le escribís desde acá y te contesta con su voz.', 'It takes no window: you talk or write to it from here and it answers in its voice.') }),
+            el('div', { className: 'yesno' }, ...on.map(r => press(r.label, act(t(`Abriendo ${r.label}…`, `Opening ${r.label}…`), () => api(of(name) + '/sessions/voice', 'POST', { runtime: r.id })))))),
+          group(t('Lo de siempre', 'The usual'),
+            choose(t('Al abrir el widget', 'When the widget opens'), t('Si no hay ninguna, abre esta, temporal y sin terminal.', 'With none open, it opens this one, temporary, with no terminal.'),
+              [[LAS, t('La de LAS', 'LAS’s') + ' · ' + label(data.default)], ...on.map(r => [r.id, r.label]), NONE], [...on.map(r => r.id), 'none'].includes(data.own.default) ? data.own.default : LAS, v => api(of(name) + '/config', 'PATCH', { terminal: v || null })),
+            choose(t('Doble clic en el botón', 'Double click on the button'), '',
+              [[LAS, t('Lo de LAS', 'LAS’s') + ' · ' + does(data.double)], ...data.actions.map(a => [a, does(a)])], data.own.double || LAS, v => api(of(name) + '/config', 'PATCH', { terminal_double: v || null }))),
+          paste);
+        return;
+      }
+      const change = patch => api('/terminals', 'POST', patch);
+      const command = el('input', { type: 'text', className: 'paste', placeholder: 'ollama run gemma3', spellcheck: false, ariaLabel: t('El comando', 'The command') });
+      const add = act(t('Agregando…', 'Adding…'), () => change({ add: command.value }));
+      command.addEventListener('keydown', e => { if (e.key === 'Enter' && command.value.trim()) add(); });
       groups.append(
-        el('section', {}, el('h3', { textContent: t('Una terminal', 'A terminal') }),
-          el('p', { className: 'why', textContent: t('Se abre en su carpeta: Ghostty en una Mac, PowerShell en Windows. Es lo que hace un toque al botón.', 'It opens in its folder: Ghostty on a Mac, PowerShell on Windows. A tap on the button does the same.') }),
-          el('div', { className: 'hand' }, ...(shell?.terminal ? [go(t('Abrir una terminal', 'Open a terminal'), async () => { const r = await shell.terminal(); if (!r?.ok) throw new Error(r?.error || '?'); })] : []), say)),
-        ...(name ? [el('section', {}, el('h3', { textContent: t('Sin terminal, por voz', 'No terminal, by voice') }),
-          el('p', { className: 'why', textContent: t(`Una sesión de ${name} que no ocupa ninguna ventana: le hablás con el micrófono y te contesta con su voz. Se ve y se cierra en sus sesiones.`, `A session of ${name} that takes no window: you talk to it with the mic and it answers in its voice. It shows, and closes, among its sessions.`) }),
-          el('div', { className: 'hand' }, go('Claude', voice('claude')), go('Codex', voice('codex'))))] : []),
-        el('section', {}, el('h3', { textContent: t('Para pegar en la terminal', 'To paste in the terminal') }),
-          el('p', { className: 'why', textContent: t('Copiá uno, pegalo en la terminal y Enter. Los que terminan cerrando la ventana dejan la sesión andando sin terminal.', 'Copy one, paste it in the terminal and press Enter. The ones that end by closing the window leave the session running with no terminal.') }),
-          copyable('las claude', t('Claude con LAS, en esta terminal.', 'Claude with LAS, in this terminal.')),
-          copyable('las codex', t('Codex con LAS, en esta terminal.', 'Codex with LAS, in this terminal.')),
-          copyable('las claude --headless' + done, t('Claude sin terminal: la ventana se cierra y queda escuchando por voz.', 'Claude with no terminal: the window closes and it keeps listening, by voice.')),
-          copyable('las codex --headless' + done, t('Codex sin terminal, igual.', 'Codex with no terminal, the same.')),
-          copyable('las claude --headless --resume' + done, t('Sigue sin terminal la última conversación de esta carpeta.', 'Carries on, with no terminal, the last conversation of this folder.')),
-          copyable('las shell', t('Una terminal sin IA: los mensajes llegan escritos y los comandos se ejecutan después de preguntarte.', 'A terminal with no AI: messages arrive written, commands run after asking you.')),
-          copyable('las echo Recibido:' + done, t('Cualquier programa, conectado sin terminal: contesta cada mensaje (las <tu programa>).', 'Any program, connected with no terminal: it answers each message (las <your program>).'))));
+        group(t('Lo de siempre', 'The usual'),
+          choose(t('Al abrir un widget', 'When a widget opens'), t('Si el agente no tiene ninguna, abre esta, temporal y sin terminal. Cada agente puede elegir otra en su botón.', 'If the agent has none, it opens this one, temporary, with no terminal. Each agent can choose another in its button.'),
+            [...on.map(r => [r.id, r.label]), NONE], data.default, v => change({ default: v })),
+          choose(t('Doble clic en el botón', 'Double click on the button'), t('El botón de terminales de cada agente.', 'The terminals button of each agent.'), data.actions.map(a => [a, does(a)]), data.double, v => change({ double: v }))),
+        group(t('Las que hay', 'The ones there are'),
+          ...data.runtimes.map(r => { const sw = toggler(r.on, r.label, now => change({ [now ? 'on' : 'off']: r.id }).then(redraw));
+            return row(r.label, r.command, r.added ? el('div', { className: 'yesno' }, press(t('Quitar', 'Remove'), act('…', () => change({ remove: r.id }))), sw) : sw); }),
+          el('div', { className: 'row tall' }, el('div', { className: 'what' }, el('span', { textContent: t('Agregar otra', 'Add another') }),
+            el('span', { className: 'why', textContent: t('Cualquier programa que reciba el mensaje al final del comando y escriba la respuesta.', 'Any program that takes the message at the end of the command and writes the answer.') })),
+            el('div', { className: 'addone' }, command, press(t('Agregar', 'Add'), add)))),
+        paste);
     };
 
     const art = (cv, what) => {

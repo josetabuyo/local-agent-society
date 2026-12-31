@@ -829,9 +829,9 @@ test('handleProtocolUrl: reload → reloadPages (no name: all), close/rename →
   let calls = [];
   const rec = (tag) => (...a) => calls.push([tag, ...a]);
   const surfaces = new Map([['Open One', { isDestroyed: () => false }]]);
-  const route = new Function('PROTOCOL_SCHEME', 'reloadPages', 'openGlobalMapWindow', 'surfaceWindows', 'HOME', 'openMapWindow', 'surfaces', 'openAgent',
+  const route = new Function('PROTOCOL_SCHEME', 'reloadPages', 'openGlobalMapWindow', 'surfaceWindows', 'HOME', 'openMapWindow', 'surfaces', 'openAgent', 'focusAgent',
     `${fn}; return handleProtocolUrl;`)('localagentsociety', rec('reload'), rec('global'),
-    { open: rec('page'), replace: rec('replace'), close: rec('close'), rename: rec('rename') }, '~las', rec('map'), surfaces, rec('openAgent'));
+    { open: rec('page'), openAt: rec('at'), replace: rec('replace'), close: rec('close'), rename: rec('rename') }, '~las', rec('map'), surfaces, rec('openAgent'), rec('focus'));
   const go = (url) => { calls = []; route(url); return calls; };
   assert.deepEqual(go('localagentsociety://?action=reload'), [['reload', null]], 'no name: every page');
   assert.deepEqual(go('localagentsociety://Arca?action=reload'), [['reload', 'Arca']]);
@@ -841,7 +841,10 @@ test('handleProtocolUrl: reload → reloadPages (no name: all), close/rename →
   assert.deepEqual(go('localagentsociety://Arca?action=reopen'), [['openAgent', 'Arca']]);
   assert.deepEqual(go('localagentsociety://Minis%20App?action=open'), [['openAgent', 'Minis App']], 'the name is decoded');
   assert.deepEqual(go('localagentsociety://Arca'), [['openAgent', 'Arca']]);
-  assert.deepEqual(go('localagentsociety://Arca?action=ensure'), [['openAgent', 'Arca']]);
+  assert.deepEqual(go('localagentsociety://Arca?action=ensure'), [['openAgent', 'Arca', { behind: false }]], 'its terminal is on its way: no temporary session');
+  assert.deepEqual(go('localagentsociety://Arca?action=page&x=-300&y=20'), [['at', 'Arca', { x: -300, y: 20 }]], 'where its tile was let go');
+  assert.deepEqual(go('localagentsociety://Arca?action=page'), [['page', 'Arca', { size: null }]]);
+  assert.deepEqual(go('localagentsociety://Arca?action=focus'), [['focus', 'Arca']]);
   assert.deepEqual(go('localagentsociety://Open%20One?action=ensure'), [], 'ensure: an open page is left alone');
   assert.deepEqual(go('localagentsociety://Arca?action=page-replace'), [['replace', 'Arca']]);
   assert.deepEqual(go('localagentsociety://society?action=global'), [['global']]);
@@ -914,8 +917,9 @@ test('the bulk "open everything" startup branch restores the pages (restoreAll s
 test('visible and active are correlated: every deliberate open clears the inactive flag (and the archived one) remotely', () => {
   const src = readSrc('main.js');
   assert.match(src, /function clearInactiveRemote\(name\) \{[\s\S]*?method: 'DELETE'/, 'clearInactiveRemote must DELETE the inactive flag');
-  assert.match(extractFunctionBody(src, 'function openAgent(name) {'), /clearInactiveRemote\(name\)/);
-  const opened = src.slice(src.indexOf('onOpened: (name) => {'), src.indexOf('onOpened: (name) => {') + 400);
+  assert.match(extractFunctionBody(src, 'function openAgent(name, opts) {'), /clearInactiveRemote\(name\)/);
+  const opened = src.slice(src.indexOf('onOpened: (name, '), src.indexOf('onOpened: (name, ') + 600);
+  assert.match(opened, /behind\) postBackend\(`\/agents\/\$\{encodeURIComponent\(name\)\}\/temp-session`/, 'somebody is behind it');
   assert.match(opened, /\/archived`, \{ method: 'DELETE' \}/);
   assert.match(opened, /clearInactiveRemote\(name\)/);
 });
@@ -1116,7 +1120,7 @@ test('no vocabulary fix: there is no transcript to repair', () => {
 test('an agent keeps a copy of its color in its .las-agent.json, so other Macs can see it; it gets one the first time it shows', () => {
   const main = readSrc('main.js');
   assert.match(extractFunctionBody(main, 'function setPrefs(name, patch)'), /mirrorColorToConfig\(name, patch\.color\)/);
-  assert.match(extractFunctionBody(main, 'function openAgent(name) {'), /if \(!\(store\.get\(`agents\.\$\{name\}`\) \|\| \{\}\)\.color\) setPrefs\(name, \{ color: randomWidgetColor\(\) \}\)/);
+  assert.match(extractFunctionBody(main, 'function openAgent(name, opts) {'), /if \(!\(store\.get\(`agents\.\$\{name\}`\) \|\| \{\}\)\.color\) setPrefs\(name, \{ color: randomWidgetColor\(\) \}\)/);
   const mirror = extractFunctionBody(main, 'async function mirrorColorToConfig(name, color)');
   assert.match(mirror, /method: 'PATCH'/);
   assert.match(mirror, /JSON\.stringify\(\{ color \}\)/);
@@ -1317,8 +1321,9 @@ test('one app per machine: no per-agent userData, so a launch from an agent fold
 test('the LAS window opens the terminal of the agent it shows, and "continue" picks up its last Claude conversation', () => {
   const surfaces = readSrc('surfaces.js');
   assert.match(surfaces, /win\.agentName === HOME && typeof name === 'string' && name && name !== HOME \? name : win\.agentName/, 'only the LAS window may name another agent');
-  assert.match(surfaces, /openTerminal\(who, how === 'continue' \? 'continue' : null\)/);
+  assert.match(surfaces, /openTerminal\(who, typeof how === 'string' \? how : null\)/);
   const main = readSrc('main.js');
+  assert.match(main, /\['claude', 'codex'\]\.includes\(how\) \? `las \$\{how\}` : null/, 'only known commands are typed, never what a page sends');
   assert.match(main, /posix: 'las claude --continue \|\| las claude'/);
   assert.match(main, /initial input:\(item 2 of argv\) & linefeed/, 'Ghostty types the command into the new window');
 });

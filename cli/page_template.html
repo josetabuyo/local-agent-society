@@ -251,7 +251,7 @@ html[data-shell] :is(.cover, .card > header) { cursor: default; -webkit-user-sel
   const $ = (s, el = document) => el.querySelector(s);
   const make = (tag, props = {}, ...kids) => { const el = Object.assign(document.createElement(tag), props); el.append(...kids); return el; };
   const day = iso => new Intl.DateTimeFormat(ui, { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(iso));
-  let dockEl = null;
+  let dockEl = null, spaceMic = null;
   let cards = [...document.querySelectorAll('.card')];
 
   // Dates and contents come from the cards themselves: nothing to keep in step by hand.
@@ -637,7 +637,7 @@ html[data-shell] :is(.cover, .card > header) { cursor: default; -webkit-user-sel
       return new Blob([buf], { type: 'audio/wav' });
     };
     const start = async () => {
-      if (rec) return;
+      if (rec) return true;
       rec = { chunks: [], t0: performance.now() };
       talk.dataset.state = 'rec';
       try {
@@ -660,6 +660,7 @@ html[data-shell] :is(.cover, .card > header) { cursor: default; -webkit-user-sel
       } catch (err) {
         rec = null; talk.dataset.state = '';
         tell(es ? 'El navegador no dio el micrófono. Permitilo en el candado de la barra de direcciones.' : 'The browser gave no microphone. Allow it from the lock in the address bar.', 8000);
+        return false;
       }
     };
     const stop = async (send = true, on = null) => {
@@ -669,7 +670,7 @@ html[data-shell] :is(.cover, .card > header) { cursor: default; -webkit-user-sel
       r.stream?.getTracks().forEach(t => t.stop());
       try { r.proc?.disconnect(); r.ctx?.close(); } catch {}
       const secs = (performance.now() - r.t0) / 1000;
-      if (!send || !r.chunks.length || secs < .4) { talk.dataset.state = ''; tell(send ? (es ? 'Muy corto: no se envió nada.' : 'Too short: nothing sent.') : '', 3000); return; }
+      if (!send || !r.chunks.length || secs < .4) { talk.dataset.state = ''; tell(send ? (es ? 'Muy corto: no se envió nada.' : 'Too short: nothing sent.') : '', 3000); return false; }
       talk.dataset.state = 'send'; tell(es ? 'Enviando…' : 'Sending…');
       try {
         // dropped on a block, a row, a drawing or the selection: that text goes with it, so the agent knows what it is about
@@ -678,10 +679,13 @@ html[data-shell] :is(.cover, .card > header) { cursor: default; -webkit-user-sel
         if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.status);
         tell(on ? (es ? `Audio enviado a ${pageAgent}, sobre lo que marcaste.` : `Audio sent to ${pageAgent}, about what you marked.`)
           : (es ? `Audio enviado a ${pageAgent}. Lo escucha y te contesta.` : `Audio sent to ${pageAgent}. It listens and answers.`), 5000);
+        return true;
       } catch (err) {
         tell((es ? 'No se pudo enviar: ' : 'Could not send: ') + err.message, 8000);
+        return false;
       } finally { talk.dataset.state = ''; }
     };
+    spaceMic = { start, stop };   // the sheet's space bar (cli/panel.js) uses this same mic
     // Hold the mic and carry it: over a block, a row, a drawing or the selected text, that is marked, and letting go
     // there sends the recording about it. Over the keyboard, the two swap places (lasLead) and nothing is sent.
     const ghost = make('div', { className: 'mic-ghost', innerHTML: mic.innerHTML, hidden: true });
@@ -720,7 +724,9 @@ html[data-shell] :is(.cover, .card > header) { cursor: default; -webkit-user-sel
 
   // The wheel and the keyboard: this whole surface as settings, or as a sheet to write on (cli/panel.js).
   if (served && pageAgent && !archive && !single && (window.top === window || new URLSearchParams(location.search).has('float')))
-    lasPanel({ es, shell, dock: dock(), layout, who: () => pageAgent, to: () => pageAgent });
+    lasPanel({ es, shell, dock: dock(), layout, who: () => pageAgent, to: () => pageAgent, voice: spaceMic });
+  // another agent's name on this page (the conversation) carried off it: its widget, where it is let go
+  if (served && !archive && window.top === window && !location.pathname.startsWith('/device/')) lasLift({ shell, knows: () => true });
   if (served && pageAgent && !archive) { lasLead(dock(), pageAgent); lasLeadDrag(dock(), pageAgent); }
 
   // The dock's fold (its top-right corner): this page in a small always-on-top window of its own (Document

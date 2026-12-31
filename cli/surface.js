@@ -138,6 +138,73 @@
     keys.addEventListener('pointerup', end); keys.addEventListener('pointercancel', end);
     keys.addEventListener('click', e => { if (moved) { e.preventDefault(); e.stopImmediatePropagation(); moved = false; } }, true);
   };
+  // An agent's tile (its card, its chip, its name in a list) carried off the page and let go anywhere: its widget is
+  // there, where the hand was. In the app the slab under the hand is a window of its own, so it leaves this one; in a
+  // browser tab it is drawn here and the app is asked for the widget. Back on its own spot, or Esc: nothing happens.
+  // `knows(name)`: only agents of this computer have a widget here.
+  const lasLift = ({ shell, knows, color = () => null, fail = () => {} }) => {
+    const TILE = '[data-lift], .card[data-name], .tile[data-name], a[data-open]';
+    let from = null, ghost = null, moved = false;
+    const tileAt = t => { const el = t.closest?.(TILE), n = el && (el.dataset.lift || el.dataset.name || el.dataset.open); return n && knows(n) ? { el, name: n } : null; };
+    document.addEventListener('dragstart', e => { if (tileAt(e.target)) e.preventDefault(); }, true);   // not the link's own drag
+    document.addEventListener('selectstart', e => { if (from) e.preventDefault(); }, true);
+    document.addEventListener('pointerdown', e => {
+      moved = false;
+      if (e.button || e.pointerType === 'touch' || e.ctrlKey || e.metaKey || e.target.closest?.('.mic, .copy, .ref, input, select, textarea, button:not([data-lift])')) return;
+      // the innermost one: a chip inside a card is its own agent
+      const chip = e.target.closest?.('a[data-open]:not(.open), [data-lift]'), t = (chip && tileAt(chip)) || tileAt(e.target);
+      if (t) from = { ...t, x: e.clientX, y: e.clientY, home: t.el.getBoundingClientRect(), id: e.pointerId };
+    }, true);
+    const end = (e, drop) => {
+      const f = from; from = null;
+      if (!f || !moved) return;
+      document.documentElement.classList.remove('las-lifting');
+      ghost?.remove(); ghost = null;
+      setTimeout(() => { moved = false; }, 0);
+      const back = !drop || (e.clientX >= f.home.left && e.clientX <= f.home.right && e.clientY >= f.home.top && e.clientY <= f.home.bottom);
+      if (shell?.lift) return shell.lift(back ? 'cancel' : 'drop');
+      if (!back) fetch(`/agents/${encodeURIComponent(f.name)}/page-widget?x=${Math.round(e.screenX)}&y=${Math.round(e.screenY)}`, { method: 'POST' }).then(r => { if (!r.ok) throw 0; }).catch(() => fail(f.name));
+    };
+    addEventListener('pointermove', e => {
+      if (!from || e.pointerId !== from.id) return;
+      if (!moved) {
+        if (Math.hypot(e.clientX - from.x, e.clientY - from.y) < 10) return;
+        moved = true;
+        // held by the page itself: the list it came from may be drawn again meanwhile
+        try { document.documentElement.setPointerCapture(e.pointerId); } catch {}
+        document.documentElement.classList.add('las-lifting');
+        if (shell?.lift) shell.lift('start', from.name);
+        else {
+          const ink = color(from.name);
+          ghost = document.body.appendChild(lasMake('div', { className: 'las-ghost', textContent: from.name }));
+          if (ink) { ghost.style.background = ink.color; ghost.style.color = ink.on_color; }
+        }
+      }
+      if (ghost) { ghost.style.left = e.clientX + 'px'; ghost.style.top = e.clientY + 'px'; }
+    }, true);
+    addEventListener('pointerup', e => end(e, true), true);
+    addEventListener('pointercancel', e => end(e, false), true);
+    addEventListener('keydown', e => { if (e.key === 'Escape' && from && moved) { e.stopPropagation(); end(e, false); } }, true);
+    addEventListener('click', e => { if (moved) { moved = false; e.preventDefault(); e.stopImmediatePropagation(); } }, true);   // the click that ends a carry
+  };
+  // Go to an agent's window, wherever it is, as a click on its notification does.
+  const lasGo = (shell, name) => shell?.go ? shell.go(name) : fetch(`/agents/${encodeURIComponent(name)}/page-widget?focus=1`, { method: 'POST' });
+  // One press and two on the same button, without making one press wait long: `one` runs after a moment; a slow
+  // second press takes it back (it is a switch) before `two`.
+  const lasPresses = (el, one, two) => {
+    let timer = null, done = false;
+    el.addEventListener('click', e => {
+      if (e.detail >= 2) {
+        if (e.detail > 2) return;
+        clearTimeout(timer); timer = null;
+        if (done) { done = false; one(); }
+        two(); return;
+      }
+      done = false; clearTimeout(timer);
+      if (!e.detail) { one(); return; }   // the keyboard
+      timer = setTimeout(() => { timer = null; done = true; one(); }, 230);
+    });
+  };
   // The page as a desktop widget (`shell`: widget-electron/surface-preload.js): transparency, the door, carrying and
   // sizing the window, and the wheel and the speaker in the dock, where a browser tab has the language.
   // `termFor`: the agent whose folder the dock's terminal opens, when the window shows one that is not its own (the LAS
@@ -194,21 +261,22 @@
     mute.addEventListener('click', () => { const on = mute.getAttribute('aria-pressed') !== 'true'; heard({ mute: on }); shell.mute(on); });
     shell.onPrefs(heard); shell.state().then(heard);
 
-    // A new terminal in this agent's folder, one tap (Ghostty on a Mac, PowerShell in its color on Windows); held, or a
-    // right-click: the terminals panel (cli/panel.js), with voice sessions and commands to copy.
+    // The terminals: a press opens their panel (cli/panel.js) and another one goes back, like the wheel. Two presses do
+    // the usual thing: a terminal in this agent's folder, nothing else, unless another was chosen in that panel.
     if (shell.terminal) {
       const term = dock.appendChild(lasMake('button', { type: 'button', className: 'term',
-        title: es ? 'Una terminal nueva en su carpeta · mantené apretado: más formas' : 'A new terminal in its folder · hold: more ways',
         innerHTML: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15"/><path d="M7 10l3 2.5L7 15M12.5 15.5H17"/></svg>' }));
-      term.setAttribute('aria-label', term.title);
-      let held = null, long = false;
-      const more = () => document.dispatchEvent(new CustomEvent('las:run'));
-      term.addEventListener('pointerdown', e => { if (e.button) return; long = false; held = setTimeout(() => { long = true; more(); }, 550); });
-      for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) term.addEventListener(ev, () => clearTimeout(held));
-      const termTitle = () => { const who = termFor(); term.title = who ? (es ? `Una terminal nueva en la carpeta de ${who} · mantené apretado: más formas` : `A new terminal in ${who}'s folder · hold: more ways`)
-        : (es ? 'Una terminal nueva en su carpeta · mantené apretado: más formas' : 'A new terminal in its folder · hold: more ways'); term.setAttribute('aria-label', term.title); };
-      term.addEventListener('pointerenter', termTitle); term.addEventListener('focus', termTitle);
-      term.addEventListener('click', () => { if (long) return; term.classList.add('went'); setTimeout(() => term.classList.remove('went'), 900); shell.terminal(termFor() || undefined); });
-      term.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); more(); });
+      term.setAttribute('aria-pressed', 'false');
+      const menu = () => document.dispatchEvent(new CustomEvent('las:run'));
+      const DOES = es ? { terminal: 'una terminal en su carpeta', continue: 'seguir la última conversación de Claude', claude: 'Claude en una terminal', codex: 'Codex en una terminal', folder: 'su carpeta' }
+        : { terminal: 'a terminal in its folder', continue: 'carry on the last Claude conversation', claude: 'Claude in a terminal', codex: 'Codex in a terminal', folder: 'its folder' };
+      const usual = async () => {
+        const who = termFor() || document.querySelector('meta[name=las-agent]')?.content || '';
+        try { return (await (await fetch('/terminals' + (who ? '?agent=' + encodeURIComponent(who) : ''), { cache: 'no-store' })).json()).effective.double; } catch { return 'terminal'; }
+      };
+      const name = async () => { const does = DOES[await usual()] || DOES.terminal; term.title = es ? `Terminales · doble clic: ${does}` : `Terminals · double click: ${does}`; term.setAttribute('aria-label', term.title); };
+      name(); term.addEventListener('pointerenter', name); term.addEventListener('focus', name);
+      lasPresses(term, menu, async () => { term.classList.add('went'); setTimeout(() => term.classList.remove('went'), 900); shell.terminal(termFor() || undefined, await usual()); });
+      term.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); menu(); });
     }
   };

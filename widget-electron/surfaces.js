@@ -149,6 +149,23 @@ function panelBounds(kind, from, area) {
   };
 }
 
+// Where a tile is held while it is carried off a page: the same spot of the window it becomes.
+const HELD = { x: 110, y: 28 };
+
+/** The window an agent's tile becomes, let go at `c`: its last size (a page-sized one if it filled the screen),
+ * held where the tile was, pushed in only where it would leave the screen. */
+function dropBounds(saved, c, area) {
+  const big = !saved || !(saved.width < area.width * 0.6 && saved.height < area.height * 0.9);
+  const width = Math.min(big ? DEFAULT_SIZE.width : saved.width, area.width);
+  const height = Math.min(big ? DEFAULT_SIZE.height : saved.height, area.height);
+  return {
+    x: Math.round(Math.max(area.x, Math.min(c.x - Math.min(HELD.x, width / 2), area.x + area.width - width))),
+    y: Math.round(Math.max(area.y, Math.min(c.y - Math.min(HELD.y, height / 2), area.y + area.height - height))),
+    width,
+    height,
+  };
+}
+
 /** What a page may change of its agent: only these, only when they make sense. */
 function cleanPrefs(patch) {
   const p = patch && typeof patch === 'object' ? patch : {};
@@ -174,7 +191,7 @@ function gestureBounds(kind, start, dx, dy) {
   return { ...start, x: Math.round(start.x + dx), y: Math.round(start.y + dy) };
 }
 
-function createSurfaces({ electron, surfaces, store, spaces, log, preloadPath, registryUrl, getPrefs, setPrefs, muteAll, bubblesAll = { get: () => true, set: () => {} }, volume, openPhones, openTerminal = async () => ({ ok: false }), removeAgent, isGrown, boundsOnScreen, classicPlace = () => null, onOpened = () => {}, onClosed = () => {} }) {
+function createSurfaces({ electron, surfaces, store, spaces, log, preloadPath, registryUrl, getPrefs, setPrefs, muteAll, bubblesAll = { get: () => true, set: () => {} }, volume, openPhones, openTerminal = async () => ({ ok: false }), goTo = () => {}, onColor = () => '#ffffff', removeAgent, isGrown, boundsOnScreen, classicPlace = () => null, onOpened = () => {}, onClosed = () => {} }) {
   const { BrowserWindow, Menu, app, ipcMain, screen, shell } = electron;
   const origin = new URL(registryUrl).origin;
   let quitting = false;
@@ -197,10 +214,11 @@ function createSurfaces({ electron, surfaces, store, spaces, log, preloadPath, r
   const external = (url) => { if (/^https?:/.test(url)) shell.openExternal(url); };
 
   /** Open NAME's page as a widget on the current Space (a fresh window: focusing one never moves it between Spaces). */
-  function open(name, { restore = false, size = null, place = null, hash = '' } = {}) {
+  function open(name, { restore = false, size = null, place = null, hash = '', at = null, behind = true } = {}) {
     const old = surfaces.get(name);
     if (old && !old.isDestroyed()) old.destroy();
     if (place) save(name, { bounds: place.bounds, space: place.space });
+    if (at) save(name, { bounds: dropBounds((all()[name] || {}).bounds, at, screen.getDisplayNearestPoint(at).workArea) });
     const saved = all()[name] || {};
     const area = screen.getPrimaryDisplay().workArea;
     const bounds = saved.bounds && boundsOnScreen(saved.bounds) ? saved.bounds : {
@@ -281,9 +299,9 @@ function createSurfaces({ electron, surfaces, store, spaces, log, preloadPath, r
     for (const e of ['move', 'resize', 'focus']) win.on(e, persist);
     win.once('show', () => setTimeout(persist, 1000));
     win.on('close', () => { if (!quitting) save(name, { open: false }); });
-    win.on('closed', () => { if (surfaces.get(name) === win) surfaces.delete(name); onClosed(name); });
+    win.on('closed', () => { if (surfaces.get(name) === win) surfaces.delete(name); if (!quitting) onClosed(name); });
     load();
-    if (!restore) onOpened(name);
+    if (!restore) onOpened(name, { behind });   // `behind`: somebody has to be behind it (docs/adr/0013)
     log.info('surface', `${name}: page opened as a widget (${bounds.width}×${bounds.height})`);
     return win;
   }
@@ -293,6 +311,47 @@ function createSurfaces({ electron, surfaces, store, spaces, log, preloadPath, r
     save(name, { open: false });
     if (win && !win.isDestroyed()) win.destroy();
   }
+
+  /** NAME's page where its tile was let go (`c`, a screen point): opened there, or brought there from wherever it was. */
+  function openAt(name, c) { return open(name, { at: { x: Math.round(c.x), y: Math.round(c.y) } }); }
+
+  // A tile carried off a page (cli/surface.js lasLift): a slab of the agent's color follows the hand, over anything on
+  // the screen, and becomes its window where it is let go. The page only says when it starts and how it ends.
+  let lifted = null;
+  function endLift() {
+    if (!lifted) return;
+    clearInterval(lifted.timer);
+    if (!lifted.win.isDestroyed()) lifted.win.destroy();
+    lifted = null;
+  }
+  function startLift(name, owner) {
+    endLift();
+    const color = getPrefs(name).color, esc = (s) => String(s).replace(/[&<>"]/g, (ch) => `&#${ch.charCodeAt(0)};`);
+    const at = () => { const c = screen.getCursorScreenPoint(); return { x: Math.round(c.x - HELD.x), y: Math.round(c.y - HELD.y), width: 300, height: 84 }; };
+    const win = new BrowserWindow({ ...at(), show: false, frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false, resizable: false,
+      focusable: false, skipTaskbar: true, webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, javascript: false } });
+    win.setIgnoreMouseEvents(true);
+    win.setAlwaysOnTop(true, 'pop-up-menu');
+    win.once('ready-to-show', () => { if (!win.isDestroyed()) win.showInactive(); });
+    win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(`<body style="margin:0;height:100vh;display:grid;align-items:center;padding:0 16px;box-sizing:border-box;overflow:hidden;white-space:nowrap;background:${color};color:${onColor(color)};font:900 38px/1 Archivo,system-ui,sans-serif;letter-spacing:-.03em">${esc(name)}</body>`)).catch(() => {});
+    const since = Date.now();
+    lifted = { win, name, timer: setInterval(() => {
+      if (win.isDestroyed() || owner.isDestroyed() || Date.now() - since > 120000) { endLift(); return; }
+      win.setBounds(at());
+    }, 12) };
+  }
+  ipcMain.on('surface:lift', (event, phase, name) => {
+    const owner = ofSender(event);
+    if (!owner) return;
+    if (phase === 'start') { if (typeof name === 'string' && name && name !== HOME) startLift(name, owner); return; }
+    const was = lifted;
+    if (!was) return;
+    endLift();
+    if (phase === 'drop') openAt(was.name, screen.getCursorScreenPoint());
+  });
+
+  // Go to an agent's window, wherever it is: what a click on its notification does.
+  ipcMain.on('surface:go', (event, name) => { if (ofSender(event) && typeof name === 'string' && name && name !== HOME) goTo(name); });
 
   /** `las page --replace`: the page where the agent's classic widget was — same desktop, spot and size. */
   function replace(name) {
@@ -415,7 +474,7 @@ function createSurfaces({ electron, surfaces, store, spaces, log, preloadPath, r
     const win = ofSender(event);
     if (!win) return { ok: false };
     const who = win.agentName === HOME && typeof name === 'string' && name && name !== HOME ? name : win.agentName;
-    return openTerminal(who, how === 'continue' ? 'continue' : null);
+    return openTerminal(who, typeof how === 'string' ? how : null);
   });
   ipcMain.on('surface:phones', (event) => { const win = ofSender(event); if (win && win.agentName === HOME) openPhones(); });
   ipcMain.on('surface:close', (event) => { const win = ofSender(event); if (win) quit(win.agentName); });
@@ -558,7 +617,7 @@ function createSurfaces({ electron, surfaces, store, spaces, log, preloadPath, r
   const mayUseMic = (webContents, requestingUrl) =>
     ![...surfaces.values()].some((w) => !w.isDestroyed() && w.webContents === webContents) || String(requestingUrl || '').startsWith(origin + '/');
 
-  return { open, replace, close, rename, restoreAll, mayUseMic };
+  return { open, openAt, replace, close, rename, restoreAll, mayUseMic };
 }
 
-module.exports = { createSurfaces, snapAt, dialSize, dialOf, dialSettle, boundsFor, freeSpot, panelBounds, cleanPrefs, gestureBounds, nextSize, underCursor, SIZES, STAYS, MIN_SIZE, HOME };
+module.exports = { createSurfaces, dropBounds, snapAt, dialSize, dialOf, dialSettle, boundsFor, freeSpot, panelBounds, cleanPrefs, gestureBounds, nextSize, underCursor, SIZES, STAYS, MIN_SIZE, HOME };

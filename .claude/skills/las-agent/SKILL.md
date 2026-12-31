@@ -452,10 +452,20 @@ your page can also be pinned to that home page, above every agent: the pin besid
 
 ### A terminal from the page
 
-The dock's terminal button (right column, under the ✕) opens a new terminal in the agent's folder with one tap:
-Ghostty on a Mac (iTerm2, Terminal.app as fallbacks), PowerShell on Windows painted in the console color nearest the
-agent's. Held (or right-click): the Terminals panel — open one, start a voice session with no terminal (Claude,
-Codex), or copy a ready command (`las claude --headless && exit` leaves it running and closes the window).
+The dock's terminal button (right column, under the ✕): **one press** opens the Terminals panel, another one goes back
+(like the wheel). **Two presses** do the usual thing: a new terminal in the agent's folder and nothing else (Ghostty on a
+Mac, iTerm2 or Terminal.app as fallbacks; PowerShell on Windows). The panel lists the sessions open (✕ each), opens one
+with no terminal, chooses what a double press does and which runtime opens by itself, and has commands to copy.
+
+**Somebody is behind every open widget** (docs/adr/0013). Opening an agent's widget, or talking to it from a page, while
+it has no session opens a **temporary** one with no terminal: Claude, unless another was chosen. It leaves when the widget
+closes or a real terminal connects, never in the middle of a turn. The choice for every agent, and turning runtimes on,
+off, adding or removing them, is on the LAS page: ⚙ → This computer → **Terminals** (`GET/POST /terminals`). An agent's own
+choice is `"terminal"` (a runtime id or `"none"`) and `"terminal_double"` in its `.las-agent.json`; absent = LAS's.
+
+**By hand on any page:** an agent's tile (a card, a chip, a name in the conversation) carried off and let go leaves its
+widget right there. A double click on a message in the conversation goes to that agent's window. On the ⌨ sheet, holding
+the space bar records and letting go sends the sound (an audio message, like the mic's); Esc throws it away.
 
 ### An agent's link — connect two agents anywhere (docs/adr/0012)
 

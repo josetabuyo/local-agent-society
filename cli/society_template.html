@@ -340,7 +340,7 @@ html[data-size=icon] .talking { display: none; }
     hold: n => `Mantené apretado para hablarle a ${n}`, openAgent: n => `Abrir ${n}`, listening: n => `Escuchando para ${n}`,
     sending: n => `Enviando a ${n}…`, sent: n => `Audio enviado a ${n}. Lo escucha y te contesta.`, short: 'Muy corto: no se envió nada.',
     handsFree: n => `Manos libres para ${n}: tocá de nuevo para enviar.`, cancelled: 'Cancelado.', fail: 'No se pudo enviar: ',
-    noMic: 'El navegador no dio el micrófono. Permitilo en el candado de la barra de direcciones.',
+    noMic: 'El navegador no dio el micrófono. Permitilo en el candado de la barra de direcciones.', noWidget: 'No se pudo abrir su widget: ¿está abierta la app de LAS?',
     empty: 'Todavía no hay agentes en esta Mac. Creá uno con las agent new.', idle: 'en reposo', away: 'en otra máquina',
     focusNote: t => `Tocá #${t} de nuevo para ver a todos.`,
     person: 'la persona', personOf: e => `La persona en ${e}: el audio suena allá, tal cual lo grabaste`,
@@ -363,7 +363,7 @@ html[data-size=icon] .talking { display: none; }
     hold: n => `Hold to talk to ${n}`, openAgent: n => `Open ${n}`, listening: n => `Listening for ${n}`,
     sending: n => `Sending to ${n}…`, sent: n => `Audio sent to ${n}. It listens and answers.`, short: 'Too short: nothing sent.',
     handsFree: n => `Hands-free for ${n}: tap again to send.`, cancelled: 'Cancelled.', fail: 'Could not send: ',
-    noMic: 'The browser gave no microphone. Allow it from the lock in the address bar.',
+    noMic: 'The browser gave no microphone. Allow it from the lock in the address bar.', noWidget: 'Its widget could not be opened: is the LAS app running?',
     empty: 'No agents on this Mac yet. Make one with las agent new.', idle: 'idle', away: 'on another machine',
     focusNote: t => `Tap #${t} again to see everyone.`,
     person: 'the person', personOf: e => `The person at ${e}: the recording plays there, as you recorded it`,
@@ -932,6 +932,7 @@ html[data-size=icon] .talking { display: none; }
     } catch {
       button.classList.remove('rec'); rec = null; talkWire.style.display = 'none'; syncMic();
       say(agent, T.noMic, 'idle', 8000);
+      return false;
     }
   };
   const stop = async (send = true) => {
@@ -943,8 +944,9 @@ html[data-size=icon] .talking { display: none; }
     r.stream?.getTracks().forEach(t => t.stop());
     try { r.proc?.disconnect(); r.ctx?.close(); } catch {}
     const secs = (performance.now() - r.t0) / 1000;
-    if (!send || !r.chunks.length || secs < .4) { talkWire.style.display = 'none'; say(r.agent, send ? T.short : T.cancelled, 'idle', 2500); return; }
+    if (!send || !r.chunks.length || secs < .4) { talkWire.style.display = 'none'; say(r.agent, send ? T.short : T.cancelled, 'idle', 2500); return false; }
     say(r.agent, T.sending(r.agent.name), 'send');
+    let ok = false;
     try {
       let body = wav(r.chunks, r.channels, r.rate), type = 'audio/wav', extra = '';
       if (r.agent.remote) {
@@ -957,10 +959,12 @@ html[data-size=icon] .talking { display: none; }
       const res = await fetch(`/agents/${encodeURIComponent(r.agent.name)}/voice?origin=home&lang=${es ? 'es' : 'en'}${extra}`, { method: 'POST', headers: { 'content-type': type, ...(r.about ? { 'x-las-about': encodeURIComponent(r.about.length > 1200 ? r.about.slice(0, 1200) + ' …' : r.about) } : {}) }, body });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.status);
       say(r.agent, r.agent.person ? T.sentPerson(r.agent.env) : T.sent(r.agent.name), 'idle', 4500);
+      ok = true;
     } catch (err) {
       say(r.agent, T.fail + err.message, 'idle', 8000);
     }
     setTimeout(() => { if (!rec) talkWire.style.display = 'none'; }, 1200);
+    return ok;
   };
   // What the open agent's page has under a point of this one (cli/page_template.html lasAbout); no point: unmark it.
   const aboutIn = (x, y) => {
@@ -1007,6 +1011,8 @@ html[data-size=icon] .talking { display: none; }
     win.addEventListener('keydown', e => { if (e.key === 'Escape' && rec) stop(false); });
   };
   bindMic(document, window);
+  // An agent's tile carried off this page: its widget, where it is let go. Not in the phone app.
+  if (!device) lasLift({ shell, knows: n => byName.has(n), color: n => byName.get(n), fail: n => say(byName.get(n), T.noWidget, 'idle', 6000) });
 
   // ── LAS's language: EN | ES on the cover; writes `las lang` (POST /settings/lang) and reloads ──
   if (!shell && /^https?:$/.test(location.protocol)) {
@@ -1084,7 +1090,7 @@ html[data-size=icon] .talking { display: none; }
   }
 
   // ── the wheel and the keyboard (cli/panel.js): every agent, or the one you are inside ──
-  const panel = () => { if (!device && /^https?:$/.test(location.protocol)) lasPanel({ es, shell, dock: oneMic, layout: () => dispatchEvent(new Event('resize')), who: () => current, to: () => micTarget()?.name, agents: () => [...S.agents].sort((x, y) => ((S.top || []).indexOf(x.name) + 1 || 1e9) - ((S.top || []).indexOf(y.name) + 1 || 1e9)) }); };
+  const panel = () => { if (!device && /^https?:$/.test(location.protocol)) lasPanel({ es, shell, dock: oneMic, layout: () => dispatchEvent(new Event('resize')), who: () => current, to: () => micTarget()?.name, voice: { start: n => byName.has(n) ? start(byName.get(n), oneBtn) : Promise.resolve(false), stop }, agents: () => [...S.agents].sort((x, y) => ((S.top || []).indexOf(x.name) + 1 || 1e9) - ((S.top || []).indexOf(y.name) + 1 || 1e9)) }); };
 
   // ── state: one call, polled; a 304 (or the same body) changes nothing on screen ──
   const load = async () => {

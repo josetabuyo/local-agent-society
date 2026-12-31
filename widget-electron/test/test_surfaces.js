@@ -3,7 +3,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { snapAt, dialSize, dialOf, dialSettle, boundsFor, freeSpot, panelBounds, cleanPrefs, gestureBounds, nextSize, underCursor, SIZES, MIN_SIZE } = require('../surfaces');
+const { dropBounds, snapAt, dialSize, dialOf, dialSettle, boundsFor, freeSpot, panelBounds, cleanPrefs, gestureBounds, nextSize, underCursor, SIZES, MIN_SIZE } = require('../surfaces');
 
 const area = { x: 0, y: 33, width: 1728, height: 1005 };
 const page = fs.readFileSync(path.join(__dirname, '..', '..', 'cli', 'surface.js'), 'utf8');
@@ -248,4 +248,29 @@ test('as a widget the page fills its window: the cards stretch to the bottom in 
   assert.match(css, /html\[data-shell\] body \{[^}]*min-height: 100svh;[^}]*display: flex; flex-direction: column;/);
   assert.match(css, /html\[data-shell\] body > :not\(\.cards\) \{ flex: none; \}/, 'the cover keeps its height');
   assert.match(css, /html\[data-shell\] \.cards \{ flex: 1 0 auto; background: color-mix\(in srgb, var\(--paper\) var\(--solid\), transparent\); \}/);
+});
+
+test('a tile let go becomes a window right there, under the hand, inside the screen, with its last size', () => {
+  const b = dropBounds({ x: 5, y: 40, width: 300, height: 84 }, { x: 700, y: 500 }, area);
+  assert.deepEqual(b, { x: 590, y: 472, width: 300, height: 84 });
+  const big = dropBounds({ x: 0, y: 33, width: 1728, height: 1005 }, { x: 1700, y: 1000 }, area);
+  assert.deepEqual([big.width, big.height], [440, 680], 'one that filled the screen comes back page-sized');
+  assert.equal(big.x + big.width, 1728);
+  assert.equal(big.y + big.height, 33 + 1005);
+  const second = { x: -1920, y: 0, width: 1920, height: 1080 };
+  assert.equal(dropBounds(null, { x: -1000, y: 100 }, second).x, -1110, 'another screen');
+});
+
+test('one press waits a moment, two never leave the panel open', async () => {
+  const code = page.slice(page.indexOf('const lasPresses'), page.indexOf('// The page as a desktop widget'));
+  const lasPresses = new Function(`${code} return lasPresses`)();
+  const run = async (gaps) => {
+    let click; const did = [];
+    lasPresses({ addEventListener: (_t, f) => { click = f; } }, () => did.push('one'), () => did.push('two'));
+    for (const [detail, wait] of gaps) { click({ detail }); await new Promise((r) => setTimeout(r, wait)); }
+    return did;
+  };
+  assert.deepEqual(await run([[1, 300]]), ['one']);
+  assert.deepEqual(await run([[1, 60], [2, 300]]), ['two']);
+  assert.deepEqual(await run([[1, 300], [2, 300]]), ['one', 'one', 'two'], 'a slow double takes the panel back');
 });

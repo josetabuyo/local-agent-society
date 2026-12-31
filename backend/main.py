@@ -1012,6 +1012,13 @@ def patch_agent_config(name: str, patch: dict):
         raise HTTPException(status_code=422, detail="live_page must be true, false, or null to follow the machine's switch")
     if "tts_speed" in patch and not (isinstance(patch["tts_speed"], (int, float)) and not isinstance(patch["tts_speed"], bool) and 0.5 <= patch["tts_speed"] <= 2.0):
         raise HTTPException(status_code=422, detail="tts_speed must be a number from 0.5 to 2.0 (1 = normal)")
+    if patch.get("terminal") is not None or patch.get("terminal_double") is not None:
+        from cli import terminals
+        ids = [terminals.NONE, *(r["id"] for r in terminals.runtimes())]
+        if patch.get("terminal") is not None and patch["terminal"] not in ids:
+            raise HTTPException(status_code=422, detail=f"terminal must be null (LAS's) or one of: {', '.join(ids)}")
+        if patch.get("terminal_double") is not None and patch["terminal_double"] not in terminals.ACTIONS:
+            raise HTTPException(status_code=422, detail=f"terminal_double must be null (LAS's) or one of: {', '.join(terminals.ACTIONS)}")
     if SECURITY_KEY in patch and patch[SECURITY_KEY] not in SECURITY_MODES:
         raise HTTPException(status_code=422, detail=f"{SECURITY_KEY} must be one of: {', '.join(SECURITY_MODES)}")
     if "response_length_hint" in patch and not (isinstance(patch["response_length_hint"], int) and not isinstance(patch["response_length_hint"], bool) and 20 <= patch["response_length_hint"] <= 4000):
@@ -1790,6 +1797,8 @@ def register_session(name: str, body: SessionRegisterRequest):
         _save_sessions(name, sessions)
         published = _publish_default_session(name, sessions)
         view = _sessions_view(name, sessions)
+    if not body.detached and _temp_sid(name):
+        threading.Thread(target=_retire_temp_session, args=(name,), daemon=True).start()   # a real terminal took its place
     return {"ok": True, "published": published, **view}
 
 
@@ -1943,13 +1952,28 @@ def _login_shell() -> str:
         return "/bin/sh"
 
 
+def _run_las(line: str, cwd: str) -> str:
+    """`las …` in an agent's folder, through the login shell; its output, or a 500 with what it said."""
+    try:
+        argv = login_shell_argv(line) if _sys.platform == "win32" else [_login_shell(), "-lc", line]
+        out = subprocess.run(argv, cwd=cwd, capture_output=True, text=True,
+                             timeout=30, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        raise HTTPException(status_code=500, detail=f"{line}: {err}")
+    if out.returncode != 0:
+        raise HTTPException(status_code=500, detail=(out.stderr or out.stdout).strip()[-400:] or f"{line} exited {out.returncode}")
+    return out.stdout.strip()
+
+
 @app.post("/agents/{name}/sessions/voice")
 def start_voice_session(name: str, body: VoiceSessionRequest):
-    """Open a voice session of `name` — Claude or Codex with no terminal (docs/adr/0008):
-    `las <runtime> --headless` in the agent's folder. The widget's 👥 drawer, the phone
-    and other agents use this; it returns the agent's sessions once the new one is in."""
-    if body.runtime not in VOICE_RUNTIMES:
-        raise HTTPException(status_code=422, detail=f"runtime must be one of {', '.join(VOICE_RUNTIMES)}")
+    """Open a session of `name` with no terminal (docs/adr/0008): `las <runtime> --headless` in the agent's
+    folder, or a program added in LAS's terminals (cli/terminals.py). The pages, the phone and other agents
+    use this; it returns the agent's sessions once the new one is in."""
+    from cli import terminals
+    added = {r["id"]: r["command"] for r in terminals.runtimes() if r["added"]}
+    if body.runtime not in VOICE_RUNTIMES and body.runtime not in added:
+        raise HTTPException(status_code=422, detail=f"runtime must be one of {', '.join([*VOICE_RUNTIMES, *added])}")
     entry = load_json(REGISTRY_FILE, {}).get(name)
     if not entry or not entry.get("path") or not Path(entry["path"]).is_dir():
         raise HTTPException(status_code=404, detail="Agent not found")
@@ -1958,18 +1982,172 @@ def start_voice_session(name: str, body: VoiceSessionRequest):
         if not re.fullmatch(r"--last|[A-Za-z0-9][A-Za-z0-9._-]{0,127}", body.resume):
             raise HTTPException(status_code=422, detail="resume must be a conversation id or --last")
         resume = ["resume", body.resume] if body.runtime == "codex" else ["--resume", body.resume]
-    line = " ".join(["las", *VOICE_RUNTIMES[body.runtime], "--no-widget", *resume])
-    try:
-        argv = login_shell_argv(line) if _sys.platform == "win32" else [_login_shell(), "-lc", line]
-        out = subprocess.run(argv, cwd=entry["path"], capture_output=True, text=True,
-                             timeout=30, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired) as err:
-        raise HTTPException(status_code=500, detail=f"{line}: {err}")
-    if out.returncode != 0:
-        raise HTTPException(status_code=500, detail=(out.stderr or out.stdout).strip()[-400:] or f"{line} exited {out.returncode}")
+    if body.runtime in added:
+        line = f"las {added[body.runtime]}"
+    else:
+        line = " ".join(["las", *VOICE_RUNTIMES[body.runtime], "--no-widget", *resume])
+    output = _run_las(line, entry["path"])
     with _sessions_lock:
         view = _sessions_view(name, _load_sessions(name))
-    return {"ok": True, "runtime": body.runtime, "output": out.stdout.strip(), **view}
+    return {"ok": True, "runtime": body.runtime, "output": output, **view}
+
+
+# ── the temporary session (docs/adr/0013): somebody behind a widget that was closed ─────────────────────────
+#
+# Opening an agent's widget, or talking to an agent from this computer's pages, while it has no session at all
+# opens one with no terminal, of the runtime chosen in LAS (or by the agent). It is temporary: it ends when the
+# widget is closed or a real terminal of the agent connects — never in the middle of a turn.
+
+TEMP_SESSIONS_FILE = DATA_DIR / "temp_sessions.json"   # {agent: sid}
+TEMP_RETIRE_RETRY_S = 20
+_temp_lock = threading.Lock()
+_temp_starting: set[str] = set()
+_temp_leaving: set[str] = set()
+_temp_errors: dict[str, str] = {}   # why the last one did not open, for the terminals panel
+
+
+def _temp_sid(name: str) -> str | None:
+    return load_json(TEMP_SESSIONS_FILE, {}).get(name)
+
+
+def _set_temp_sid(name: str, sid: str | None) -> None:
+    with _temp_lock:
+        rows = load_json(TEMP_SESSIONS_FILE, {})
+        rows.pop(name, None)
+        if sid:
+            rows[name] = sid
+        save_json(TEMP_SESSIONS_FILE, rows)
+
+
+def _ensure_temp_session(name: str) -> str | None:
+    """Open the temporary session of `name` if nothing is behind it. Returns its sid, or None (somebody is
+    already there, none is wanted, or it is being opened right now)."""
+    from cli import terminals
+    with _sessions_lock:
+        sessions = _load_sessions(name)
+    if sessions:
+        if set(sessions) == {_temp_sid(name)}:
+            _temp_leaving.discard(name)   # closed and opened again before it left: it stays
+        return None
+    runtime = terminals.view(_agent_config(name))["effective"]["default"]
+    if runtime == terminals.NONE:
+        return None
+    with _temp_lock:
+        if name in _temp_starting:
+            return None
+        _temp_starting.add(name)
+    try:
+        view = start_voice_session(name, VoiceSessionRequest(runtime=runtime))
+        new = next((s for s in view["sessions"] if s.get("detached")), None)
+        if not new:
+            raise HTTPException(500, "it opened but did not connect")
+        _temp_leaving.discard(name)
+        _set_temp_sid(name, new["sid"])
+        _temp_errors.pop(name, None)
+        logger.info(f"[temp] {name}: {runtime} session {new['sid']} opened")
+        return new["sid"]
+    except HTTPException as exc:
+        _temp_errors[name] = f"{runtime}: {exc.detail}"
+        logger.warning(f"[temp] {name}: {runtime} did not open: {exc.detail}")
+        raise
+    finally:
+        with _temp_lock:
+            _temp_starting.discard(name)
+
+
+def _ensure_temp_later(name: str) -> None:
+    """The same, without making whoever sent the message wait: the mailbox keeps it until the session connects."""
+    if os.environ.get("LAS_NO_TEMP_SESSIONS"):
+        return
+
+    def run():
+        try:
+            _ensure_temp_session(name)
+        except Exception as exc:   # said in the log and in the terminals panel
+            logger.warning(f"[temp] {name}: {getattr(exc, 'detail', exc)}")
+    threading.Thread(target=run, daemon=True).start()
+
+
+def _has_children(pid) -> bool:
+    """Is the session in the middle of a turn? Its bridge runs one child process per message."""
+    try:
+        if _sys.platform == "win32":
+            out = subprocess.run(["powershell", "-NoProfile", "-Command",
+                                  f"@(Get-CimInstance Win32_Process -Filter 'ParentProcessId={int(pid)}').Count"],
+                                 capture_output=True, text=True, timeout=15)
+            return out.stdout.strip() not in ("", "0")
+        out = subprocess.run(["ps", "-axo", "ppid="], capture_output=True, text=True, timeout=10)
+        return str(int(pid)) in out.stdout.split()
+    except (OSError, ValueError, TypeError, subprocess.TimeoutExpired):
+        return True   # unknown: never cut work off
+
+
+def _retire_temp_session(name: str, *, again: bool = False) -> str:
+    """End the temporary session: "none", "closed", or "busy" (it leaves when its turn ends)."""
+    if again and name not in _temp_leaving:
+        return "none"
+    sid = _temp_sid(name)
+    with _sessions_lock:
+        session = _load_sessions(name).get(sid) if sid else None
+    if not session:
+        _temp_leaving.discard(name)
+        if sid:
+            _set_temp_sid(name, None)
+        return "none"
+    if _has_children(session["pid"]):
+        _temp_leaving.add(name)
+        timer = threading.Timer(TEMP_RETIRE_RETRY_S, _retire_temp_session, args=(name,), kwargs={"again": True})
+        timer.daemon = True
+        timer.start()
+        return "busy"
+    _temp_leaving.discard(name)
+    _set_temp_sid(name, None)
+    close_session(name, sid)
+    logger.info(f"[temp] {name}: session {sid} closed")
+    return "closed"
+
+
+def _own_pages_only(request: Request) -> None:
+    origin = request.headers.get("origin")
+    if origin and not re.fullmatch(LOCAL_ORIGIN, origin):
+        raise HTTPException(403, "only this machine's pages can do that")
+
+
+@app.post("/agents/{name}/temp-session")
+def open_temp_session(name: str, request: Request):
+    """The agent's widget was opened: somebody has to be behind it."""
+    _own_pages_only(request)
+    if name not in load_json(REGISTRY_FILE, {}):
+        raise HTTPException(status_code=404, detail="Agent not found")
+    return {"ok": True, "opened": _ensure_temp_session(name)}
+
+
+@app.delete("/agents/{name}/temp-session")
+def close_temp_session(name: str, request: Request):
+    """The agent's widget was closed: the temporary session leaves (after its turn, if it is in one)."""
+    _own_pages_only(request)
+    return {"ok": True, "state": _retire_temp_session(name)}
+
+
+@app.get("/terminals")
+def terminals_get(agent: Optional[str] = None):
+    """The terminals LAS may open, the general choices and, with `agent`, that agent's own (cli/terminals.py)."""
+    from cli import terminals
+    return {**terminals.view(_agent_config(agent) if agent else None),
+            **({"temp": _temp_sid(agent), "error": _temp_errors.get(agent)} if agent else {})}
+
+
+@app.post("/terminals")
+def terminals_change(patch: dict, request: Request):
+    """One change to LAS's terminals. An added one is a command this computer will run: this computer only."""
+    from cli import terminals
+    from cli.main import cli as las_cli
+    _own_pages_only(request)
+    _loopback_only(request)
+    try:
+        return terminals.change(patch, reserved=set(las_cli.commands))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
 
 def _society_node(name: str, registry: dict, inactive: list, sessions_by_agent: dict) -> dict:
@@ -2705,13 +2883,18 @@ async def live(ws: WebSocket, page: Optional[str] = None):
 
 
 @app.post("/agents/{name}/page-widget")
-def agent_page_widget(name: str, request: Request):
-    """Turn the agent's page into a widget on the desktop on screen (the fold of the page's dock, `las open --widget`)."""
-    origin = request.headers.get("origin")
-    if origin and not re.fullmatch(LOCAL_ORIGIN, origin):
-        raise HTTPException(403, "only this machine can open a widget")
+def agent_page_widget(name: str, request: Request, x: Optional[int] = None, y: Optional[int] = None, focus: bool = False):
+    """The agent's page as a widget on the desktop on screen (the fold of the page's dock, `las open --widget`).
+    `x`, `y` (screen points): right there, where its tile was let go. `focus`: go to it wherever it is, as a click
+    on its notification does; it opens here only when it isn't open."""
+    _own_pages_only(request)
+    who = urllib.parse.quote(name, safe='')
+    if focus or (x is not None and y is not None):
+        if name not in load_json(REGISTRY_FILE, {}):
+            raise HTTPException(status_code=404, detail="Agent not found")
+        return _open_page_widget(f"{who}?action=focus" if focus else f"{who}?action=page&x={x}&y={y}")
     _page_file(name, "")
-    return _open_page_widget(f"{urllib.parse.quote(name, safe='')}?action=page")
+    return _open_page_widget(f"{who}?action=page")
 
 
 @app.post("/society/page-widget")
@@ -2795,6 +2978,8 @@ def _deliver_audio(to: str, audio: dict, *, origin: str, recorded_by: str | None
     logger.info(f"[audio] {origin} → {to}{'/' + session if session else ''}: {audio['path']} "
                 f"({(audio.get('duration_ms') or 0) / 1000:.1f}s) delivered={result.get('injected')}")
     _maintain_audio_later(to)
+    if origin not in ("phone", "remote") and not session:
+        _ensure_temp_later(to)   # somebody has to hear it
     return {**result, "audio": ref, "text": text}
 
 
@@ -4178,6 +4363,8 @@ def send_message(body: SendRequest):
     if bool(body.to) == bool(body.scope):
         raise HTTPException(status_code=422, detail="exactly one of `to` or `scope` must be set")
     sender = body.from_agent or body.source or "external"
+    if body.source == "human" and body.to and not body.session and body.to in load_json(REGISTRY_FILE, {}):
+        _ensure_temp_later(body.to)   # typed on a page of this computer: somebody has to read it
     return _route_send(to=body.to, scope=body.scope, message=body.message, source=body.source, sender=sender, session=body.session, all_sessions=body.all_sessions, cc=body.cc, kind=body.kind, via=body.via, audio=body.audio.model_dump(exclude_none=True) if body.audio else None)
 
 

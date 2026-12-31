@@ -295,7 +295,11 @@ function handleProtocolUrl(rawUrl) {
   if (action === 'map') {
     openMapWindow(name);
   } else if (action === 'page') {
-    surfaceWindows.open(name, { size: parsed.searchParams.get('size') });
+    const at = ['x', 'y'].map((k) => (parsed.searchParams.has(k) ? Number(parsed.searchParams.get(k)) : NaN));
+    if (at.every(Number.isFinite)) surfaceWindows.openAt(name, { x: at[0], y: at[1] });
+    else surfaceWindows.open(name, { size: parsed.searchParams.get('size') });
+  } else if (action === 'focus') {
+    focusAgent(name);
   } else if (action === 'page-replace') {
     surfaceWindows.replace(name);
   } else if (action === 'page-close') {
@@ -303,7 +307,7 @@ function handleProtocolUrl(rawUrl) {
   } else if (action === 'ensure') {
     // `las claude` / `las agent new`: the agent's page shows somewhere — opened here only when it isn't open at all.
     const page = surfaces.get(name);
-    if (!page || page.isDestroyed()) openAgent(name);
+    if (!page || page.isDestroyed()) openAgent(name, { behind: false });   // a terminal is on its way: no temporary one
   } else if (action === 'close') {
     surfaceWindows.close(name);
   } else if (action === 'rename') {
@@ -325,11 +329,17 @@ function clearInactiveRemote(name) {
 }
 
 /** The agent's page, opened afresh on the desktop being looked at (a focus never moves a window between Spaces). */
-function openAgent(name) {
+function openAgent(name, opts) {
   clearInactiveRemote(name);
   // A color the first time an agent ever shows; never overwritten after.
   if (!(store.get(`agents.${name}`) || {}).color) setPrefs(name, { color: randomWidgetColor() });
-  return surfaceWindows.open(name);
+  return surfaceWindows.open(name, opts);
+}
+
+/** WCAG relative luminance of #rrggbb. */
+function relativeLuminance(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => { const c = parseInt(String(hex).slice(i, i + 2), 16) / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
 // Distinct-enough hues, fixed saturation/lightness so every one stays
@@ -530,14 +540,19 @@ const surfaceWindows = createSurfaces({
   bubblesAll: { get: () => getBubblesAll(), set: (on) => setBubblesAll(on) },
   openPhones: () => openPairingWindow(),
   // the dock's terminal button: a new terminal in the agent's folder (LAS: the home folder)
-  // `how: 'continue'` also starts Claude on the folder's last conversation (the LAS page's "continue the project").
+  // `how` (cli/terminals.py ACTIONS): only the folder, or Claude on its last conversation, Claude, Codex, the Finder.
   openTerminal: async (name, how = null) => {
     const dir = name === HOME ? os.homedir() : await resolveAgentPath(name);
     if (!dir) return { ok: false, error: `no registered path for agent ${name}` };
+    if (how === 'folder') {
+      const failure = await shell.openPath(dir);   // '' on success
+      return failure ? { ok: false, error: failure } : { ok: true };
+    }
     const cont = how === 'continue' && name !== HOME;
-    const input = cont ? CONTINUE_INPUT[process.platform === 'win32' ? 'powershell' : 'posix'] : null;
+    const input = cont ? CONTINUE_INPUT[process.platform === 'win32' ? 'powershell' : 'posix']
+      : name !== HOME && ['claude', 'codex'].includes(how) ? `las ${how}` : null;
     const app = openTerminalAtPath(dir, name === HOME ? '#1f2050' : getPrefs(name)?.color, { input });
-    log.info('open', `terminal (${app}) at ${dir} for ${name}${cont ? ' — continuing its last Claude conversation' : ''}`);
+    log.info('open', `terminal (${app}) at ${dir} for ${name}${input ? ` — ${input}` : ''}`);
     return { ok: true, app, continued: cont };
   },
   removeAgent: (name) => deleteAgent(name),
@@ -548,7 +563,18 @@ const surfaceWindows = createSurfaces({
     const bounds = getSavedBounds(name);
     return bounds ? { bounds, space: store.get(`space.${name}`) || null } : null;
   },
-  onOpened: (name) => {
+  goTo: (name) => focusAgent(name),
+  onColor: (hex) => (relativeLuminance(hex) > 0.179 ? '#000000' : '#ffffff'),
+  onClosed: (name) => {
+    // Its temporary session leaves with it (after its turn) — unless the window was only made again.
+    if (name === HOME) return;
+    setTimeout(() => {
+      const again = surfaces.get(name);
+      if (!again || again.isDestroyed()) fetch(`${REGISTRY_URL}/agents/${encodeURIComponent(name)}/temp-session`, { method: 'DELETE' }).catch(() => {});
+    }, 1500);
+  },
+  onOpened: (name, { behind = true } = {}) => {
+    if (name !== HOME && behind) postBackend(`/agents/${encodeURIComponent(name)}/temp-session`, `temporary session for ${name}`);
     // Opened on purpose: not put away any more.
     if (name !== HOME) {
       fetch(`${REGISTRY_URL}/agents/${encodeURIComponent(name)}/archived`, { method: 'DELETE' }).catch(() => {});
